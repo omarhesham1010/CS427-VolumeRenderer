@@ -24,6 +24,22 @@ uniform float uTFShift;    // live transfer-function control (keys [ and ]): shi
                            // structure without recompiling anything -- the course's own
                            // "no GUI toolkit" TF-editor MVP.
 
+// Phase 2 (Weeks 8-9) addition: render mode toggle (key 'M'). 0 = the
+// composited DVR above, 1 = iso-surface mode -- march until density first
+// crosses uIsoValue, shade just that one point as an opaque surface, and
+// stop (no further compositing past the hit).
+uniform int uRenderMode;
+uniform float uIsoValue;
+
+// Phase 2 (Weeks 8-9) addition: one arbitrary clipping plane (key 'C' to
+// toggle, '<'/'>' to slide it). Any sample with dot(objectPos, uClipNormal)
+// > uClipOffset is cut away from the march entirely, in BOTH modes -- this
+// is what lets a demo "cut into" the phantom and show the ray-marcher is
+// really sampling 3D structure, not a flat billboard.
+uniform int uClipEnabled;
+uniform vec3 uClipNormal;
+uniform float uClipOffset;
+
 // --- simple 5-stop transfer function: density in [0,1] -> (rgb, alpha) ---
 // Loosely modeled after a CT windowing ramp: near-empty air, faint soft
 // tissue, a brighter "skin" band, and a dense "bone-like" core.
@@ -132,6 +148,26 @@ vec2 raySphereIntersect(vec3 origin, vec3 dir)
     return vec2(-b - s, -b + s);
 }
 
+// Intersects the ray with the half-space dot(p, uClipNormal) <= uClipOffset,
+// returning the [tNear, tFar] span (in ray-parameter t) that stays on the
+// KEPT side. A plane through the origin splits every ray's [tBox] interval
+// into at most one kept sub-interval, since the half-space is convex.
+vec2 clipPlaneIntersect(vec3 origin, vec3 dir)
+{
+    float denom = dot(dir, uClipNormal);
+    float d0 = dot(origin, uClipNormal) - uClipOffset; // signed distance at t=0
+    if (abs(denom) < 1e-6) {
+        // ray parallel to the plane: either entirely kept or entirely cut
+        return d0 <= 0.0 ? vec2(-1e9, 1e9) : vec2(1.0, -1.0);
+    }
+    float tHit = -d0 / denom;
+    // Moving along dir, the signed distance changes at rate `denom`.
+    // If denom < 0 we are moving INTO the kept (<=0) side as t increases
+    // past tHit, so tHit is where the kept span STARTS; otherwise it's
+    // where the kept span ENDS.
+    return denom < 0.0 ? vec2(tHit, 1e9) : vec2(-1e9, tHit);
+}
+
 void main()
 {
     vec3 rayDir = normalize(vObjectPos - uCameraPos);
@@ -139,12 +175,44 @@ void main()
     vec2 tSphere = raySphereIntersect(uCameraPos, rayDir);
     float tNear = max(max(tBox.x, tSphere.x), 0.0);
     float tFar = min(tBox.y, tSphere.y);
+
+    if (uClipEnabled != 0) {
+        vec2 tClip = clipPlaneIntersect(uCameraPos, rayDir);
+        tNear = max(tNear, tClip.x);
+        tFar = min(tFar, tClip.y);
+    }
     if (tFar <= tNear) discard;
 
     float stepSize = (tFar - tNear) / float(uSteps);
     float jitter = screenHash(gl_FragCoord.xy) * stepSize;
     vec3 pos = uCameraPos + rayDir * (tNear + jitter);
 
+    if (uRenderMode == 1) {
+        // --- Iso-surface mode: march until density crosses uIsoValue from
+        // below, then shade exactly that one point as an opaque surface and
+        // stop -- distinct from the DVR composite below (no accumulation,
+        // no transparency: either we hit the surface or the pixel is empty).
+        float prevDensity = texture(uVolume, pos * 0.5 + 0.5).r;
+        for (int i = 1; i < uSteps; ++i) {
+            vec3 nextPos = pos + rayDir * stepSize;
+            float density = texture(uVolume, nextPos * 0.5 + 0.5).r;
+            if (prevDensity < uIsoValue && density >= uIsoValue) {
+                // linearly refine the crossing point within this step for a
+                // cleaner surface than snapping to the sample grid
+                float t = (uIsoValue - prevDensity) / max(density - prevDensity, 1e-5);
+                vec3 hitPos = mix(pos, nextPos, t);
+                vec3 texCoord = hitPos * 0.5 + 0.5;
+                vec3 baseColor = transferFunction(uIsoValue).rgb;
+                fragColor = vec4(shadeSample(baseColor, texCoord, rayDir), 1.0);
+                return;
+            }
+            pos = nextPos;
+            prevDensity = density;
+        }
+        discard; // ray never reached the iso-value: nothing to draw here
+    }
+
+    // --- DVR mode (default): front-to-back alpha-composited ray march.
     vec3 accumColor = vec3(0.0);
     float accumAlpha = 0.0;
 

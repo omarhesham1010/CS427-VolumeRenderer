@@ -31,6 +31,10 @@
 //   Mouse wheel / +/- - zoom in/out
 //   1 / 2 / 3 / 4     - set ray-march quality (32/64/128/256 steps)
 //   [ / ]             - live transfer-function shift (reveal denser/sparser structure)
+//   M                 - toggle render mode: DVR composite <-> iso-surface
+//   ; / '             - lower/raise the iso-surface threshold (iso mode only)
+//   C                 - toggle the clipping plane on/off
+//   < / >             - slide the clipping plane along its normal
 //   ESC               - quit
 //
 // Non-interactive verification flags (see README.md "Verification"):
@@ -38,6 +42,8 @@
 //   --snapshot-out=FILE.ppm      output filename (default render_snapshot.ppm)
 //   --snapshot-steps=N           force uSteps to N (bypasses the 1-4 presets, for PSNR tests)
 //   --snapshot-tf=F              force the TF shift to F (bypasses [ /], for TF-control proof)
+//   --snapshot-mode=iso|dvr      force the render mode (bypasses M, for iso-surface proof)
+//   --snapshot-clip              force the clipping plane on (bypasses C, for clip-plane proof)
 
 #include <GL/glew.h>
 #include <GL/freeglut.h>
@@ -66,10 +72,25 @@ static GLuint gVolumeTex = 0;
 static GLint gLocModel = -1, gLocView = -1, gLocProjection = -1;
 static GLint gLocVolume = -1, gLocCameraPos = -1, gLocSteps = -1;
 static GLint gLocTFShift = -1, gLocVoxelStep = -1;
+static GLint gLocRenderMode = -1, gLocIsoValue = -1;
+static GLint gLocClipEnabled = -1, gLocClipNormal = -1, gLocClipOffset = -1;
 
 // live transfer-function control (keys '[' / ']'): a real, keyboard-driven
 // TF-editor MVP per the course's no-GUI-toolkit constraint -- see fshader.glsl.
 static float gTFShift = 0.0f;
+
+// Phase 2 (Weeks 8-9): render mode (key 'M' toggles DVR/iso-surface) and the
+// iso-surface threshold (keys ';' / '\'' to lower/raise it).
+static int gRenderMode = 0; // 0 = DVR composite, 1 = iso-surface
+static float gIsoValue = 0.5f;
+
+// Phase 2 (Weeks 8-9): one clipping plane (key 'C' toggles it on/off, '<'/'>'
+// slides it along its own normal). Fixed normal pointing back at the camera's
+// starting azimuth is overkill for a demo -- a simple +X plane already proves
+// clipping works and is trivial to see rotate as the user orbits around it.
+static bool  gClipEnabled = false;
+static float gClipOffset = 0.0f; // signed distance along +X, in [-1,1] object space
+static const glm::vec3 kClipNormal(1.0f, 0.0f, 0.0f);
 
 // orbit camera, spherical coordinates around the origin (where the volume cube sits)
 static float gAzimuthDeg = 35.0f;
@@ -100,6 +121,8 @@ static bool gSnapshotMode = false;
 static std::string gSnapshotOutName = "render_snapshot.ppm";
 static int gSnapshotStepsOverride = -1;   // --snapshot-steps=N : drive uSteps directly, for PSNR tests
 static float gSnapshotTFOverride = -999.f; // --snapshot-tf=F   : drive gTFShift directly
+static int gSnapshotModeOverride = -1;     // --snapshot-mode=iso|dvr : drive gRenderMode directly
+static bool gSnapshotClipOverride = false; // --snapshot-clip        : force the clip plane on
 
 static void dumpSnapshotPPM()
 {
@@ -260,6 +283,11 @@ static void init()
     gLocSteps = glGetUniformLocation(gProgram, "uSteps");
     gLocTFShift = glGetUniformLocation(gProgram, "uTFShift");
     gLocVoxelStep = glGetUniformLocation(gProgram, "uVoxelStep");
+    gLocRenderMode = glGetUniformLocation(gProgram, "uRenderMode");
+    gLocIsoValue = glGetUniformLocation(gProgram, "uIsoValue");
+    gLocClipEnabled = glGetUniformLocation(gProgram, "uClipEnabled");
+    gLocClipNormal = glGetUniformLocation(gProgram, "uClipNormal");
+    gLocClipOffset = glGetUniformLocation(gProgram, "uClipOffset");
 
     initVolumeTexture();
 
@@ -289,10 +317,13 @@ static void init()
         gStepIndex = 2; // 128 steps: good quality for a one-off verification render
         gAzimuthDeg = 35.0f; gElevationDeg = 20.0f; gRadius = 3.0f;
         if (gSnapshotTFOverride > -998.f) gTFShift = gSnapshotTFOverride;
+        if (gSnapshotModeOverride >= 0) gRenderMode = gSnapshotModeOverride;
+        if (gSnapshotClipOverride) gClipEnabled = true;
         printf("[VolumeRenderer] snapshot mode: rendering one frame "
-               "(steps=%d, tfShift=%.3f) -> %s\n",
+               "(steps=%d, tfShift=%.3f, renderMode=%s, clip=%s) -> %s\n",
                gSnapshotStepsOverride > 0 ? gSnapshotStepsOverride : gStepOptions[gStepIndex],
-               gTFShift, gSnapshotOutName.c_str());
+               gTFShift, gRenderMode == 1 ? "iso" : "dvr",
+               gClipEnabled ? "on" : "off", gSnapshotOutName.c_str());
         return;
     }
 
@@ -331,6 +362,11 @@ static void display()
     glUniform1i(gLocSteps, steps);
     glUniform1f(gLocTFShift, gTFShift);
     glUniform1f(gLocVoxelStep, 2.0f / (float)gVolumeN);
+    glUniform1i(gLocRenderMode, gRenderMode);
+    glUniform1f(gLocIsoValue, gIsoValue);
+    glUniform1i(gLocClipEnabled, gClipEnabled ? 1 : 0);
+    glUniform3fv(gLocClipNormal, 1, glm::value_ptr(kClipNormal));
+    glUniform1f(gLocClipOffset, gClipOffset);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_3D, gVolumeTex);
@@ -368,7 +404,8 @@ static void idle()
                 gStepIndex = 1; // settle back on the default 64-step quality
                 printf("[VolumeRenderer] benchmark done -> fps_benchmark_results.csv\n");
                 printf("[VolumeRenderer] controls: drag mouse = orbit, wheel/+/- = zoom, "
-                       "1-4 = quality, ESC = quit\n");
+                       "1-4 = quality, [/] = TF shift, M = DVR/iso mode, ;/' = iso threshold, "
+                       "C = clip plane, </> = clip offset, ESC = quit\n");
             } else {
                 gStepIndex = gBenchIndex;
                 gBenchFrameCount = 0;
@@ -398,6 +435,20 @@ static void keyboard(unsigned char key, int, int)
               printf("[TF] shift = %.2f\n", gTFShift); break;
     case ']': gTFShift = glm::min(0.3f, gTFShift + 0.05f);
               printf("[TF] shift = %.2f\n", gTFShift); break;
+    case 'm': case 'M':
+        gRenderMode = gRenderMode == 0 ? 1 : 0;
+        printf("[mode] render mode = %s\n", gRenderMode == 1 ? "iso-surface" : "DVR"); break;
+    case ';': gIsoValue = glm::max(0.0f, gIsoValue - 0.03f);
+              printf("[iso] threshold = %.2f\n", gIsoValue); break;
+    case '\'': gIsoValue = glm::min(1.0f, gIsoValue + 0.03f);
+              printf("[iso] threshold = %.2f\n", gIsoValue); break;
+    case 'c': case 'C':
+        gClipEnabled = !gClipEnabled;
+        printf("[clip] plane = %s\n", gClipEnabled ? "on" : "off"); break;
+    case '<': case ',': gClipOffset = glm::max(-1.0f, gClipOffset - 0.05f);
+              printf("[clip] offset = %.2f\n", gClipOffset); break;
+    case '>': case '.': gClipOffset = glm::min(1.0f, gClipOffset + 0.05f);
+              printf("[clip] offset = %.2f\n", gClipOffset); break;
     }
 }
 
@@ -437,6 +488,11 @@ int main(int argc, char** argv)
         else if (arg.rfind("--snapshot-out=", 0) == 0) gSnapshotOutName = arg.substr(15);
         else if (arg.rfind("--snapshot-steps=", 0) == 0) gSnapshotStepsOverride = atoi(arg.substr(17).c_str());
         else if (arg.rfind("--snapshot-tf=", 0) == 0) gSnapshotTFOverride = (float)atof(arg.substr(14).c_str());
+        else if (arg.rfind("--snapshot-mode=", 0) == 0) {
+            std::string mode = arg.substr(16);
+            gSnapshotModeOverride = (mode == "iso") ? 1 : 0;
+        }
+        else if (arg == "--snapshot-clip") gSnapshotClipOverride = true;
     }
 
     glutInit(&argc, argv);

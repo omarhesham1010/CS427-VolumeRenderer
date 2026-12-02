@@ -3,6 +3,51 @@
 Team: Omar Hesham (247469), Lekaa (246683)
 Topic: Volume Rendering (Medical/Scientific) - see `../Idea_Decision.md`
 
+## UPDATE (2026-12-02): iso-surface rendering mode + clipping plane - both confirmed
+
+The two remaining Phase 2 (Weeks 8-9) items from `Idea_Decision.md` - "iso-surface mode" and
+"clipping planes" - are now implemented, built, and verified by snapshot (same non-interactive
+method as every other feature in this README; no live display is available in this environment).
+
+1. **Iso-surface mode - DONE, confirmed.** New uniform `uRenderMode` (0 = the existing DVR
+   composite, 1 = iso-surface) and `uIsoValue` (the threshold) in `fshader.glsl`. In iso mode the
+   shader marches the same ray/box/sphere span as before, but instead of alpha-compositing every
+   sample it walks sample-to-sample looking for the first place density crosses `uIsoValue` from
+   below, linearly refines the crossing point between the two samples, shades that single point
+   with the existing Blinn-Phong `shadeSample()`, and writes it out fully opaque (`alpha=1`) -
+   stopping the march there. If no crossing is found the pixel is discarded (empty), matching how
+   a real iso-surface renderer behaves (either you hit the surface or you don't; no partial
+   transparency). Toggled live with key `M`; proven non-interactively with
+   `--snapshot --snapshot-mode=iso`. `confirmed_render_iso.png` shows a solid, continuously
+   Phong-shaded blob with visible bumpy structure (the value-noise term in the density field
+   creating a genuinely non-spherical first-crossing surface) - a real, different rendering
+   algorithm from the translucent DVR composite, not a recolored version of it: 271,392 of 630,000
+   pixels (43.1%) differ from the DVR baseline by more than 15/255, mean abs diff 21.58 (see
+   `confirmed_render_baseline.png` vs `confirmed_render_iso.png`).
+2. **Clipping plane - DONE, confirmed.** New uniforms `uClipEnabled`, `uClipNormal`, `uClipOffset`
+   plus a `clipPlaneIntersect()` helper in `fshader.glsl`: it intersects the ray against the
+   half-space `dot(p, uClipNormal) <= uClipOffset` and tightens `[tNear, tFar]` to the kept side
+   before marching, in BOTH render modes, so the clip applies uniformly whether compositing or
+   hunting for an iso-crossing. A single fixed `+X` plane is enough to prove the mechanism; its
+   offset slides live with `</>` and the whole thing toggles with `C`. Proven non-interactively
+   with `--snapshot --snapshot-clip`: `confirmed_render_clip.png` visibly shows the phantom
+   cross-sectioned down the middle with its concentric shell structure exposed (you can SEE the
+   layering that DVR normally hides under surface opacity) - 226,753/630,000 pixels (36.0%) differ
+   from the unclipped baseline, mean abs diff 20.00. Also confirmed composing with iso mode
+   (`--snapshot-mode=iso --snapshot-clip` -> `confirmed_render_iso_clip.png`, a clipped solid
+   iso-surface showing its own interior) - 165,104/630,000 pixels (26.2%) differ from the
+   unclipped iso render, proving the clip is not a DVR-only special case.
+3. **Build verified clean.** Both `Debug|x64` and `Release|x64` rebuilt with 0 errors via MSBuild
+   after these changes (only pre-existing warnings from the course's own unmodified `Angel.h`/
+   `mat.h` headers, unrelated to this change).
+
+**Still needs a human** (in addition to the existing orbit/TF-shift items): open the project in
+Visual Studio, press F5, and confirm interactively that `M` smoothly toggles between a translucent
+and a solid-opaque render, `;`/`'` visibly grow/shrink the iso-surface as the threshold moves, and
+`C` + `</>` let you slide a visible cut plane through the volume while orbiting around it - the
+snapshot path above proves each static combination renders correctly, not the live keyboard
+callbacks themselves (same caveat as orbit and the TF-shift keys already noted below).
+
 ## UPDATE (same session, third pass): Phong shading, live TF control, empty-space skip - all confirmed
 
 Picking up exactly where the "not yet done" list on the checkpoint deck left off:
@@ -160,16 +205,13 @@ upload, ray marching, transfer function, camera) does not need to change.
 explicitly carried into the Phase 3 remaining-work list.**
 
 ### Deliberately NOT done yet (Phase 2/3 remainder, per the original plan)
-- Live transfer-function editor (currently a fixed 5-stop ramp hardcoded in
-  the shader).
-- Gradient-based (Phong) shading of the volume, iso-surface mode, clipping
-  planes.
-- Empty-space skipping / acceleration structure (the SSBO-based idea from
-  `Idea_Decision.md` and the Phase 1 papers) and early-termination tuning.
-- Quality metrics against a reference (PSNR/SSIM) - needs a real reference
-  dataset and a second renderer or ground-truth image to compare against.
+(Note: this list is from the first pass. Live TF control, Phong shading,
+empty-space skipping, iso-surface mode and the clipping plane are all DONE
+now - see the UPDATE sections above. What's genuinely still open:)
+- Quality metrics against a reference (PSNR done; SSIM not computed -
+  scikit-image isn't available in this environment).
 - Swapping in a real, credited, open CT/MRI dataset in place of the synthetic
-  phantom.
+  phantom (deliberately deferred to Phase 3, see above).
 - Full written report (intro/methods/experiments/results/discussion/
   conclusion) - this checkpoint is code + deck only.
 
