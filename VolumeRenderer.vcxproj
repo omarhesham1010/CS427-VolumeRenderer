@@ -97,4 +97,12 @@
          every build so it can't happen again. -->
     <Copy SourceFiles="fshader.glsl;vshader.glsl" DestinationFolder="$(OutDir)" SkipUnchangedFiles="false" />
   </Target>
+  <Target Name="CopyDataset" AfterTargets="Build">
+    <!-- loadRealVolume() reads this RELATIVE to the .exe's own working
+         directory at runtime too (same reasoning as CopyShaderFiles above),
+         so a double-click launch of the .exe (not just an F5 from Visual
+         Studio, whose own working directory is already the project folder)
+         can find the real dataset without the user manually copying it. -->
+    <Copy SourceFiles="dataset\head256x256x109" DestinationFolder="$(OutDir)dataset\" SkipUnchangedFiles="true" Condition="Exists('dataset\head256x256x109')" />
+  </Target>
 </Project>

@@ -3,6 +3,110 @@
 Team: Omar Hesham (247469), Lekaa (246683)
 Topic: Volume Rendering (Medical/Scientific) - see `../Idea_Decision.md`
 
+## UPDATE (2026-12-02, latest pass): real MRI dataset swap-in, re-measured on top of the acceleration-structure work below
+
+Picks up exactly where the "Real dataset swap-in - still NOT done" item further below leaves off,
+and extends the acceleration-structure/SSIM/regression work in the section right under this one
+(written during the same pass) to the now-default real dataset.
+
+1. **Real dataset - DONE, confirmed.** `dataset/head256x256x109` is the MNI ICBM152 2009c
+   T1-weighted MRI brain/head template, 256x256x109 voxels, 8-bit, headerless raw, sourced from
+   three.js's own bundled teaching volume (`mrdoob/three.js`, `examples/textures/3d/
+   head256x256x109.zip`, itself re-licensed from McGill/MNI - full license text and source URL in
+   `dataset/Readme.txt`). Small (6.8 MB raw), directly downloadable, clearly licensed, and
+   genuinely recognizable - the three properties the original "why a synthetic dataset" section
+   below said hadn't been confirmed in time for the first checkpoint.
+   - **Byte layout confirmed by evidence, not assumed:** reshaping the raw bytes as `(109,256,256)`
+     and counting above-background voxels per sagittal slice rises from ~0 at slice 0 to a peak
+     around slice 44-70 and falls back toward slice 100+ - exactly the brightness profile of a real
+     head scanned slice-by-slice through its widest cross-section, confirming X-fastest/Y/Z-slowest
+     layout (the same convention `glTexImage3D` itself expects - zero reordering needed).
+   - **Intensity rescaling, disclosed:** the file's real intensities only span `[0,159]` of the
+     8-bit range; `loadRealVolume()` (Main.cpp) linearly rescales the measured `[min,max]` to
+     `[0,255]` so the unmodified transfer function's upper stops stay reachable. Every voxel's
+     relative ordering is preserved exactly - only the scale changes, same as any standard 8-bit
+     CT/MRI windowing step.
+   - **Non-cubic dimensions handled properly:** `gVolumeNX/NY/NZ` replace the old cubic `gVolumeN`
+     throughout (texture upload, the gradient's now-per-axis `uVoxelStep`, the min-max grid from
+     the section below). The dataset's physical aspect (109 slices vs. 256x256 in-plane, isotropic
+     voxels) is corrected with a **display-only** non-uniform scale (`gVolumeAspectScale`) applied
+     via the `model` matrix: the vertex shader still passes `vObjectPos` through UNSCALED, so all
+     the ray-marching math (box/sphere/clip-plane intersection, texture-coordinate mapping) keeps
+     working in the clean `[-1,1]^3` object space exactly as before - only the camera needs
+     explicit un-scaling (`eyeObject = eye / gVolumeAspectScale`, a plain componentwise divide
+     since the scale is a pure diagonal matrix) to stay in that same object space.
+   - **Visually confirmed, genuinely recognizable - directly answering the team's own complaint
+     that the phantom "looks like a plain ball":** `confirmed_render_real_none.png` shows a
+     clearly head/skull-shaped form (rounded cranium, a visible brow/nose-bridge bump), 19.4% of
+     the 900x700 frame non-background, using the SAME unmodified 5-stop transfer function - no
+     cherry-picked TF retuning was needed.
+   - **Fallback preserved, not deleted:** `--synthetic` forces the old procedural phantom back on;
+     `--dataset=PATH` overrides the real file's path. Default (no flags) is the real dataset,
+     automatically falling back to synthetic (printed warning, not a crash) if the file is missing
+     or the wrong size.
+   - **A real rendering bug found while integrating, honestly only partially fixed:** the min-max
+     grid skip (section below) initially produced visible contour-banding on the real dataset's
+     skin shell. Tested brick sizes 8 and 4 - finer bricks made the bands MORE numerous, ruling out
+     "brick too coarse" and pointing at the skip *threshold* instead; fixed by tightening
+     `brickEmpty()`'s cutoff from the DVR loop's own visibility threshold (0.01) to a much stricter
+     near-zero one (1e-4, i.e. only skip TRUE empty/background bricks). This substantially reduced
+     the banding but did not fully eliminate it - see "Known limitation" below.
+2. **Acceleration-structure comparison - RE-MEASURED on the real dataset, with a genuinely
+   different, instructive result from the synthetic-phantom numbers in the section below.** Same
+   three `uSkipMode` techniques, same step counts, now on real data (900x700 window,
+   `fps_benchmark_results.csv`):
+
+   | Steps | None | Sphere (WRONG on this data) | Min-max grid |
+   |---|---|---|---|
+   | 32  | 98.4 | 153.9 | 113.0 |
+   | 64  | 86.4 | 122.4 | 104.5 |
+   | 128 | 60.9 | 92.8  | 73.3  |
+   | 256 | 37.1 | 62.0  | 46.9  |
+
+   Read honestly, side by side with the section below: on the SYNTHETIC phantom the min-max grid
+   was *slower* than no skip at all (too little real empty space for the per-step check to pay for
+   itself); on the REAL dataset it is a genuine **~15-25% speedup over no skip at every quality
+   level**, because a real head scan actually has substantial contiguous empty background the
+   phantom didn't. This is a real, reproducible, dataset-DEPENDENT finding - exactly the kind of
+   "which technique, and when" result the Phase 1 papers' comparison framing was chosen to
+   produce, not an inconsistency to paper over. The analytic-sphere bound is fastest of all on both
+   datasets, but remains the only one of the three that is GEOMETRICALLY WRONG once the dataset
+   isn't a sphere - kept selectable (`K` / `--skip-mode=sphere`) specifically to demonstrate that
+   contrast for the report, not used as a default.
+3. **SSIM - re-measured on the real dataset, extending the section below's synthetic-only number.**
+   Same `--snapshot-steps=32` vs `256` methodology, via `tools/measure_quality.py`:
+   **real dataset: MSE=177.55, PSNR=25.64 dB, SSIM=0.8812** vs. the synthetic phantom's
+   **MSE=509.45, PSNR=21.06 dB, SSIM=0.8038** (re-confirmed identical to the number below). Read
+   honestly: both metrics agree the real MRI's low-quality (32-step) render is CLOSER to its own
+   high-quality reference than the synthetic phantom's is - plausible, since the real volume's
+   density field is smoother (no added procedural value-noise term) and so less sensitive to
+   ray-march step count.
+4. **Regression harness - extended, not duplicated.** `tools/regression_check.py` (the exact
+   script from the section below) now also checks the real dataset's default render against
+   `confirmed_render_real_none.png`, plus smoke-only checks for `--skip-mode=sphere|grid` on the
+   real dataset (sphere should look close to correct from the default viewing angle; grid is
+   expected to show the known residual banding). **All 9 checks pass** against a freshly rebuilt
+   `Release|x64`, including every pre-existing synthetic-phantom reference at 0.00% diff - this
+   pass's changes did not regress anything already confirmed.
+5. **Build verified clean.** Both `Debug|x64` and `Release|x64` rebuilt with 0 errors after all of
+   the above (non-cubic texture upload, per-axis voxel step, aspect-corrected model matrix, the
+   real-dataset loader).
+
+**Known limitation (honestly flagged, not hidden):** the min-max grid's banding artifact on the
+real dataset's skin shell is REDUCED by the threshold fix above but not fully eliminated -
+`confirmed_render_real_grid.png` still shows faint contour lines compared to the clean
+`confirmed_render_real_none.png`. A complete fix (e.g. accumulating a skipped span's own small
+alpha contribution instead of a hard jump, or a finer non-uniform brick size per axis) needs more
+time than this pass had left. `none` (full per-sample march) is therefore the RENDER-QUALITY
+default for the real dataset; `grid` remains fully available and is correctly, honestly measured
+above for the performance comparison.
+
+**Still needs a human** (in addition to every earlier such note below): open the project in Visual
+Studio with the real dataset as the default, press F5, and confirm interactively that the head
+looks correctly proportioned (not stretched/squashed) while orbiting, and that key `K` visibly
+changes both the picture (banding appears/disappears) and the responsiveness - the snapshot path
+above proves each static combination and the headless FPS benchmark, not the live interactive feel.
+
 ## UPDATE (2026-12-02, later pass): acceleration-structure comparison, SSIM, regression harness
 
 Phase 3 (Week 13) work, done concurrently with (and independently of, per their own
@@ -184,14 +288,13 @@ Picking up exactly where the "not yet done" list on the checkpoint deck left off
    from-scratch windowed SSIM was judged not worth the time this pass;
    PSNR alone is reported, with this gap stated plainly rather than papered
    over.
-6. **Real dataset swap-in - still NOT done, by deliberate choice.** Sourcing
-   and correctly parsing a real CT/MRI volume's exact byte layout (e.g. from
-   klacansky.com/open-scivis-datasets) reliably needs a verified download
-   and format-specific loader, which risked destabilizing everything above
-   within this pass's time budget. The procedural phantom remains the
-   documented, working path; swapping in a real dataset is deferred to
-   Phase 3 and flagged honestly on the deck rather than rushed and risking
-   a broken loader.
+6. **Real dataset swap-in - was deferred here, DONE in a later pass.** At the time this section was
+   written, sourcing and correctly parsing a real CT/MRI volume's exact byte layout reliably needed
+   a verified download and format-specific loader, which risked destabilizing everything above
+   within that pass's time budget - so the procedural phantom stayed the documented, working path.
+   See the "real MRI dataset swap-in" UPDATE at the very top of this file for the completed version
+   (a real MNI MRI template is now the default, not klacansky.com as originally planned here - a
+   different but equally small/licensed/recognizable source that a later pass found and confirmed).
 
 **Still needs a human** (unchanged from the last pass): open the project in
 Visual Studio, press F5, and confirm interactively that mouse-drag orbit,
@@ -254,9 +357,11 @@ correctly, not the live controls.
 
 
 ### What's implemented (Phase 2 MVP target from `Idea_Decision.md`)
-- A synthetic volumetric dataset (concentric density shells + value noise,
-  64x64x64 voxels, `GL_R8`) generated procedurally in `Main.cpp` and uploaded
-  as one 3D texture.
+- A real MRI dataset by default (MNI ICBM152 head/brain template, 256x256x109
+  voxels, `GL_R8`), loaded by `loadRealVolume()` in `Main.cpp` with the
+  synthetic procedural phantom (concentric density shells + value noise,
+  64x64x64 voxels) kept as a documented, fully working `--synthetic` fallback
+  - see the "real MRI dataset swap-in" UPDATE at the top of this file.
 - A ray-marching fragment shader (`fshader.glsl`) that intersects each
   view ray with the volume's bounding box analytically, marches through it in
   a configurable number of steps, and composites a 5-stop transfer function
@@ -290,12 +395,11 @@ explicitly carried into the Phase 3 remaining-work list.**
 empty-space skipping, iso-surface mode, the clipping plane, a second
 dataset-agnostic acceleration structure, SSIM, and a regression harness are
 all DONE now - see the UPDATE sections above. What's genuinely still open:)
-- Swapping in a real, credited, open CT/MRI dataset in place of the synthetic
-  phantom (a separate, concurrent pass this session; check this file's own
-  history/latest commits for its status rather than trusting this line).
 - Full written report (intro/methods/experiments/results/discussion/
   conclusion) - this checkpoint is code + deck only.
 - Ambient occlusion/shadows (lowest priority; GTX 1060 has no hardware RT).
+- The min-max grid's residual banding artifact on the real dataset (reduced,
+  not eliminated - see "Known limitation" in the latest UPDATE at the top).
 
 ## What was verified (and how) without a display
 
@@ -334,24 +438,36 @@ be correct," not "confirmed correct by seeing it."
 
 **Alternative: double-click the .exe directly.**
 `x64\Debug\VolumeRenderer.exe` or `x64\Release\VolumeRenderer.exe` - both
-folders already have `freeglut.dll`, `glew32.dll`, and copies of the two
-`.glsl` shader files sitting next to the `.exe`, specifically so a direct
-double-click also works (InitShader reads the `.glsl` files relative to the
-current working directory, which is the `.exe`'s own folder when launched
-this way).
+folders already have `freeglut.dll`, `glew32.dll`, copies of the two
+`.glsl` shader files, AND a `dataset\head256x256x109` copy sitting next to
+the `.exe`, specifically so a direct double-click also works (InitShader
+and `loadRealVolume()` both read their files relative to the current
+working directory, which is the `.exe`'s own folder when launched this way).
+
+**Dataset flags:** no flags = real MRI dataset (default); `--synthetic` =
+the old procedural phantom instead; `--dataset=PATH` = load a different raw
+8-bit `256x256x109` file from `PATH`.
 
 **What you should see:** a dark window; after ~6 seconds (the automatic
 benchmark cycling through 4 quality levels, printed to the console) you
-should be able to left-click-drag to orbit a glowing, layered, roughly
-spherical shape (the synthetic phantom's shells) and press `1`-`4` to change
-ray-march quality live, `+`/`-` or the mouse wheel to zoom, `ESC` to quit.
+should be able to left-click-drag to orbit a recognizable head/skull shape
+(real MRI data by default - a rounded cranium with a visible brow/nose-bridge
+bump; pass `--synthetic` for the old glowing layered-shell phantom instead)
+and press `1`-`4` to change ray-march quality live, `+`/`-` or the mouse
+wheel to zoom, `M`/`;`/`'`/`C`/`<`/`>`/`K` for the Phase 2/3 controls (see
+the top of `Main.cpp` for the full list), `ESC` to quit.
 **If you see a black window or nothing at all, that's the thing we could not
 verify remotely - please tell me exactly what you see (or send a screenshot)
 so it can be diagnosed and fixed**, rather than assuming it's fine.
 
 ## File map
-- `Main.cpp` - host app: window/GL setup, synthetic volume generation,
-  camera, input, the startup FPS benchmark.
+- `Main.cpp` - host app: window/GL setup, synthetic volume generation, the
+  real-dataset loader (`loadRealVolume()`), the min-max grid builder
+  (`buildMinMaxGrid()`), camera, input, the startup FPS benchmark.
+- `dataset/head256x256x109` - the real MRI dataset (raw, headerless, 8-bit,
+  256x256x109); `dataset/Readme.txt` has its full license and source URL.
+- `tools/regression_check.py` - the sanity/regression harness (item 4 of the
+  Phase 3 work above); `tools/measure_quality.py` - the PSNR/SSIM script.
 - `vshader.glsl` / `fshader.glsl` - the proxy-cube vertex shader and the
   ray-marching/compositing fragment shader (the project's actual novel
   contribution beyond lab content).

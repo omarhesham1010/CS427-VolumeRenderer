@@ -31,19 +31,35 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # differing by >15/255 before this is reported as a FAIL). The thresholds
 # are deliberately loose -- this catches "broke it" (blank/inverted/totally
 # different), not "changed a shading constant by 2%".
+# NOTE: every one of these references was rendered against the SYNTHETIC
+# phantom with the old always-on sphere skip (the project's default at the
+# time). Since a later pass made the REAL dataset the default (see README.md
+# "Real dataset swap-in"), each check must explicitly request
+# --synthetic --skip-mode=sphere to reproduce the exact conditions those
+# reference images were confirmed under -- otherwise every one of these
+# would spuriously "FAIL" by comparing a real-head render against a
+# synthetic-phantom reference, which is not a real regression.
+_LEGACY_SYNTHETIC = ["--synthetic", "--skip-mode=sphere"]
+
 CHECKS = [
-    ([], "confirmed_render_baseline.png", 10.0),
-    (["--snapshot-mode=iso"], "confirmed_render_iso.png", 10.0),
-    (["--snapshot-clip"], "confirmed_render_clip.png", 10.0),
-    (["--snapshot-mode=iso", "--snapshot-clip"], "confirmed_render_iso_clip.png", 10.0),
+    (_LEGACY_SYNTHETIC, "confirmed_render_baseline.png", 10.0),
+    (_LEGACY_SYNTHETIC + ["--snapshot-mode=iso"], "confirmed_render_iso.png", 10.0),
+    (_LEGACY_SYNTHETIC + ["--snapshot-clip"], "confirmed_render_clip.png", 10.0),
+    (_LEGACY_SYNTHETIC + ["--snapshot-mode=iso", "--snapshot-clip"], "confirmed_render_iso_clip.png", 10.0),
+    # Real dataset, default settings (none skip -- see README.md "Known
+    # limitation" for why grid is not the quality default): same idea, new
+    # references from the real-dataset pass.
+    ([], "confirmed_render_real_none.png", 10.0),
 ]
 
 # New combos that don't have a golden reference yet (added by the Phase 3
 # acceleration-structure comparison) -- only checked for "not blank", not
 # diffed against anything, since there's no prior-confirmed image for them.
 SMOKE_ONLY = [
-    ["--skip-mode=none"],
-    ["--skip-mode=grid"],
+    _LEGACY_SYNTHETIC + ["--skip-mode=none"],
+    _LEGACY_SYNTHETIC + ["--skip-mode=grid"],
+    ["--skip-mode=sphere"],   # real dataset + sphere: should look ~correct here, see README
+    ["--skip-mode=grid"],     # real dataset + grid: expect faint banding, see README
 ]
 
 

@@ -48,6 +48,8 @@
 //   --skip-mode=none|sphere|grid force the empty-space-skip technique (bypasses K; also sets the
 //                                 technique used by the startup FPS benchmark, for the Phase 3
 //                                 "none vs sphere vs min-max grid" comparison)
+//   --synthetic                  use the synthetic phantom even if the real dataset is present
+//   --dataset=PATH                override the real dataset's file path (default dataset/head256x256x109)
 
 #include <GL/glew.h>
 #include <GL/freeglut.h>
@@ -102,6 +104,8 @@ static GLint gLocSkipMode = -1, gLocSkipTex = -1, gLocSkipGridN = -1;
 // built on the CPU from whatever voxel buffer is actually loaded, so it
 // keeps working once a real scanned dataset replaces the synthetic phantom.
 static int gSkipMode = 1; // default matches the project's previous always-on sphere skip
+static bool gSkipModeExplicit = false; // true once --skip-mode= is used on the command line, so
+                                        // the real-dataset auto-default below doesn't clobber it
 // (per-axis brick-grid dimensions, gSkipGridNX/NY/NZ, are computed once the
 // volume is loaded -- see initVolumeTexture() -- since they now depend on
 // the loaded dataset's actual, possibly non-cubic, per-axis voxel counts.)
@@ -421,10 +425,16 @@ static void initVolumeTexture()
                gVolumeNX, gVolumeNY, gVolumeNZ, voxels.size() / 1024.0f);
         // The analytic-sphere bound is WRONG for this dataset (the head's
         // actual empty region is not a sphere -- using it would clip away
-        // real anatomy near the box corners/edges). Default to the
-        // dataset-agnostic min-max grid instead; sphere mode (key 'K') is
-        // still selectable to demonstrate exactly why it's wrong here.
-        gSkipMode = 2;
+        // real anatomy near the box corners/edges); still selectable via
+        // key 'K' / --skip-mode=sphere specifically to DEMONSTRATE that
+        // failure for the report. The min-max grid is dataset-agnostic and
+        // correct, but was found (see README.md "Real dataset swap-in") to
+        // leave a faint brick-grid banding artifact on this dataset's skin
+        // shell even after tightening its skip threshold -- so "none" (the
+        // clean, artifact-free brute-force march) is the honest default for
+        // the real dataset; grid stays fully available for the Phase 3
+        // none-vs-sphere-vs-grid comparison.
+        if (!gSkipModeExplicit) gSkipMode = 0;
     }
 
     // Physical-aspect correction (see gVolumeAspectScale's declaration):
@@ -455,7 +465,7 @@ static void initVolumeTexture()
     // Fixed 8-voxel brick size on every axis (not a fixed brick COUNT), so it
     // degrades gracefully on a non-cubic, non-power-of-2 dataset (109/8 ->
     // 14 bricks, last one partial).
-    const int kBrickVoxels = 8;
+    const int kBrickVoxels = 4;
     std::vector<unsigned char> grid = buildMinMaxGrid(voxels, gVolumeNX, gVolumeNY, gVolumeNZ,
         kBrickVoxels, gSkipGridNX, gSkipGridNY, gSkipGridNZ);
     glGenTextures(1, &gSkipTex);
@@ -564,7 +574,21 @@ static void display()
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     glm::vec3 eye = cameraPosition();
-    glm::mat4 model = glm::mat4(1.0f);
+    // Non-uniform display scale for a non-cubic dataset (see
+    // gVolumeAspectScale's declaration): the vertex shader passes vObjectPos
+    // through UNSCALED (vObjectPos = vPosition, before `model` is applied),
+    // so this scale only warps the proxy cube's SCREEN-SPACE shape into the
+    // correct physical proportions -- the ray-marching math in the fragment
+    // shader still operates in the clean, unscaled [-1,1]^3 cube space.
+    // Consequently the camera, which orbits in WORLD space, must be
+    // transformed into that SAME unscaled object space before being passed
+    // to the shader as uCameraPos, or the ray math and the displayed
+    // geometry would disagree about where the camera actually is. Since
+    // `model` here is a pure diagonal scale, that transform is just a
+    // componentwise divide (object = world / scale), not a full matrix
+    // inverse.
+    glm::mat4 model = glm::scale(glm::mat4(1.0f), gVolumeAspectScale);
+    glm::vec3 eyeObject = eye / gVolumeAspectScale;
     glm::mat4 view = glm::lookAt(eye, glm::vec3(0.0f), glm::vec3(0, 1, 0));
     glm::mat4 projection = glm::perspective(glm::radians(45.0f),
         (float)gWindowW / (float)gWindowH, 0.1f, 100.0f);
@@ -572,18 +596,28 @@ static void display()
     glUniformMatrix4fv(gLocModel, 1, GL_FALSE, glm::value_ptr(model));
     glUniformMatrix4fv(gLocView, 1, GL_FALSE, glm::value_ptr(view));
     glUniformMatrix4fv(gLocProjection, 1, GL_FALSE, glm::value_ptr(projection));
-    glUniform3fv(gLocCameraPos, 1, glm::value_ptr(eye));
+    glUniform3fv(gLocCameraPos, 1, glm::value_ptr(eyeObject));
     int steps = (gSnapshotMode && gSnapshotStepsOverride > 0) ? gSnapshotStepsOverride : gStepOptions[gStepIndex];
     glUniform1i(gLocSteps, steps);
     glUniform1f(gLocTFShift, gTFShift);
-    glUniform1f(gLocVoxelStep, 2.0f / (float)gVolumeN);
+    // Per-axis texture-space gradient offset (see densityGradient() in
+    // fshader.glsl): kept as the SAME "2.0 / voxel count" formula the
+    // original cubic-volume code used (an intentional 2-texel-radius
+    // central difference for a smoother gradient, not a bug -- see
+    // README.md), just evaluated per axis now that the three axes can differ.
+    glUniform3f(gLocVoxelStep, 2.0f / (float)gVolumeNX, 2.0f / (float)gVolumeNY, 2.0f / (float)gVolumeNZ);
     glUniform1i(gLocRenderMode, gRenderMode);
     glUniform1f(gLocIsoValue, gIsoValue);
     glUniform1i(gLocClipEnabled, gClipEnabled ? 1 : 0);
     glUniform3fv(gLocClipNormal, 1, glm::value_ptr(kClipNormal));
     glUniform1f(gLocClipOffset, gClipOffset);
     glUniform1i(gLocSkipMode, gSkipMode);
-    glUniform1i(gLocSkipGridN, gSkipGridN);
+    // The brick-jump step in the DVR loop (see fshader.glsl) needs a single
+    // scalar brick size along the ray; using the LARGEST per-axis grid count
+    // (i.e. the SMALLEST brick) is the conservative choice -- it never
+    // overshoots a thin feature on whichever axis has the finest brick grid.
+    int skipGridMax = std::max(gSkipGridNX, std::max(gSkipGridNY, gSkipGridNZ));
+    glUniform1i(gLocSkipGridN, skipGridMax);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_3D, gVolumeTex);
@@ -720,7 +754,10 @@ int main(int argc, char** argv)
         else if (arg.rfind("--skip-mode=", 0) == 0) {
             std::string mode = arg.substr(12);
             gSkipMode = (mode == "none") ? 0 : (mode == "sphere") ? 1 : (mode == "grid" || mode == "minmax") ? 2 : gSkipMode;
+            gSkipModeExplicit = true;
         }
+        else if (arg == "--synthetic") gUseRealDataset = false;
+        else if (arg.rfind("--dataset=", 0) == 0) gRealDatasetPath = arg.substr(10);
     }
 
     glutInit(&argc, argv);

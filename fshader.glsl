@@ -76,13 +76,16 @@ vec4 transferFunction(float d)
 // (the texture covers [0,1]^3 over the full N^3 grid). The gradient of a
 // density field points toward INCREASING density, i.e. into the material,
 // so the outward-facing surface normal is the NEGATED, normalized gradient.
-uniform float uVoxelStep; // = 2.0 / volume resolution, set once from C++
+// Per-axis texture-space offset = 2.0 / that axis's voxel count, set once
+// from C++ (display()). Was a single scalar when the volume was always a
+// cube (64^3); now a vec3 since a real dataset's axes can differ
+// (256x256x109) and each needs its own correctly-sized offset.
+uniform vec3 uVoxelStep;
 vec3 densityGradient(vec3 texCoord)
 {
-    vec3 e = vec3(uVoxelStep, 0.0, 0.0);
-    float dx = texture(uVolume, texCoord + e.xyy).r - texture(uVolume, texCoord - e.xyy).r;
-    float dy = texture(uVolume, texCoord + e.yxy).r - texture(uVolume, texCoord - e.yxy).r;
-    float dz = texture(uVolume, texCoord + e.yyx).r - texture(uVolume, texCoord - e.yyx).r;
+    float dx = texture(uVolume, texCoord + vec3(uVoxelStep.x,0,0)).r - texture(uVolume, texCoord - vec3(uVoxelStep.x,0,0)).r;
+    float dy = texture(uVolume, texCoord + vec3(0,uVoxelStep.y,0)).r - texture(uVolume, texCoord - vec3(0,uVoxelStep.y,0)).r;
+    float dz = texture(uVolume, texCoord + vec3(0,0,uVoxelStep.z)).r - texture(uVolume, texCoord - vec3(0,0,uVoxelStep.z)).r;
     return vec3(dx, dy, dz);
 }
 
@@ -180,13 +183,22 @@ vec2 clipPlaneIntersect(vec3 origin, vec3 dir)
 // Min-max brick grid lookup (uSkipMode == 2): true when the WHOLE brick
 // containing `pos` cannot contribute anything visible, i.e. even the
 // brick's maximum density maps to a negligible transfer-function alpha.
-// Same visibility threshold (0.01) the DVR loop below already uses to
-// decide whether a single sample is worth shading.
+//
+// Deliberately a MUCH stricter threshold (1e-4) than the DVR loop's own
+// per-sample visibility cutoff (0.01) below: using the same 0.01 cutoff here
+// caused a real, visually confirmed banding/terracing artifact on the real
+// head dataset (see README.md "Real dataset swap-in" -- neighboring bricks
+// whose max density straddled 0.01 skipped inconsistently, leaving visible
+// brick-grid-aligned contour seams through the faint skin shell). The real
+// fix is to only ever skip bricks that are essentially TRUE EMPTY SPACE
+// (background air, alpha ~0), and always fine-march any brick that has ANY
+// genuinely visible density in it -- trading a smaller skip (so a bit less
+// speedup) for a correct, artifact-free image.
 bool brickEmpty(vec3 pos)
 {
     vec3 skipCoord = pos * 0.5 + 0.5; // [-1,1]^3 -> [0,1]^3, same mapping as uVolume
     float maxDensity = texture(uSkipTex, skipCoord).g;
-    return transferFunction(maxDensity).a <= 0.01;
+    return transferFunction(maxDensity).a <= 1e-4;
 }
 
 void main()
