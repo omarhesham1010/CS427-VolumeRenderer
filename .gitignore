@@ -1,0 +1,8 @@
+x64/
+*.vcxproj.user
+*.vcxproj.filters
+.vs/
+*.obj
+*.ilk
+*.pdb
+*.log
