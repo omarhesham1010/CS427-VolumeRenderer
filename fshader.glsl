@@ -40,6 +40,15 @@ uniform int uClipEnabled;
 uniform vec3 uClipNormal;
 uniform float uClipOffset;
 
+// Phase 3 acceleration-structure comparison (key 'K'): which empty-space-skip
+// technique is active. 0 = none, 1 = the analytic-sphere bound further down
+// (dataset-specific), 2 = the min-max brick grid below (dataset-agnostic:
+// built on the CPU from whatever volume buffer is actually loaded, so it
+// keeps working once a real scanned dataset replaces the synthetic phantom).
+uniform int uSkipMode;
+uniform sampler3D uSkipTex; // R = brick min density, G = brick max density
+uniform int uSkipGridN;     // bricks per axis
+
 // --- simple 5-stop transfer function: density in [0,1] -> (rgb, alpha) ---
 // Loosely modeled after a CT windowing ramp: near-empty air, faint soft
 // tissue, a brighter "skin" band, and a dense "bone-like" core.
@@ -168,13 +177,34 @@ vec2 clipPlaneIntersect(vec3 origin, vec3 dir)
     return denom < 0.0 ? vec2(tHit, 1e9) : vec2(-1e9, tHit);
 }
 
+// Min-max brick grid lookup (uSkipMode == 2): true when the WHOLE brick
+// containing `pos` cannot contribute anything visible, i.e. even the
+// brick's maximum density maps to a negligible transfer-function alpha.
+// Same visibility threshold (0.01) the DVR loop below already uses to
+// decide whether a single sample is worth shading.
+bool brickEmpty(vec3 pos)
+{
+    vec3 skipCoord = pos * 0.5 + 0.5; // [-1,1]^3 -> [0,1]^3, same mapping as uVolume
+    float maxDensity = texture(uSkipTex, skipCoord).g;
+    return transferFunction(maxDensity).a <= 0.01;
+}
+
 void main()
 {
     vec3 rayDir = normalize(vObjectPos - uCameraPos);
     vec2 tBox = rayBoxIntersect(uCameraPos, 1.0 / rayDir);
-    vec2 tSphere = raySphereIntersect(uCameraPos, rayDir);
-    float tNear = max(max(tBox.x, tSphere.x), 0.0);
-    float tFar = min(tBox.y, tSphere.y);
+    float tNear = max(tBox.x, 0.0);
+    float tFar = tBox.y;
+
+    // The analytic-sphere bound only narrows the march range correctly for a
+    // volume that is radially zero outside r>1 (true of the synthetic
+    // phantom, not guaranteed for a real dataset) -- so it only applies when
+    // uSkipMode selects it explicitly, instead of always being baked in.
+    if (uSkipMode == 1) {
+        vec2 tSphere = raySphereIntersect(uCameraPos, rayDir);
+        tNear = max(tNear, tSphere.x);
+        tFar = min(tFar, tSphere.y);
+    }
 
     if (uClipEnabled != 0) {
         vec2 tClip = clipPlaneIntersect(uCameraPos, rayDir);
@@ -215,8 +245,23 @@ void main()
     // --- DVR mode (default): front-to-back alpha-composited ray march.
     vec3 accumColor = vec3(0.0);
     float accumAlpha = 0.0;
+    // World-space size of one skip-grid brick (object space spans [-1,1],
+    // i.e. a total width of 2.0, divided into uSkipGridN bricks per axis).
+    // When the min-max grid says the current brick is empty, we advance the
+    // ray by a whole brick instead of one fine ray-march step -- a real
+    // block skip, not just the early-alpha-termination below. This can
+    // occasionally overshoot a thin feature that starts exactly at a brick
+    // boundary (a known, documented limitation of coarse block skipping;
+    // an exact implementation would clip precisely to the brick's far face
+    // instead of jumping a fixed distance).
+    float brickWorldSize = 2.0 / float(uSkipGridN);
 
     for (int i = 0; i < uSteps; ++i) {
+        if (uSkipMode == 2 && brickEmpty(pos)) {
+            pos += rayDir * brickWorldSize;
+            continue;
+        }
+
         vec3 texCoord = pos * 0.5 + 0.5;  // [-1,1]^3 -> [0,1]^3
         float density = texture(uVolume, texCoord).r;
         vec4 sampleColor = transferFunction(density);

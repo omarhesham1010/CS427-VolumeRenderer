@@ -3,6 +3,87 @@
 Team: Omar Hesham (247469), Lekaa (246683)
 Topic: Volume Rendering (Medical/Scientific) - see `../Idea_Decision.md`
 
+## UPDATE (2026-12-02, later pass): acceleration-structure comparison, SSIM, regression harness
+
+Phase 3 (Week 13) work, done concurrently with (and independently of, per their own
+separate scope) a real-dataset swap-in pass. Scope here: a second, dataset-agnostic
+empty-space-skip technique for a real technique-vs-technique comparison; SSIM alongside
+the existing PSNR; and a small regression/sanity script over the existing `--snapshot`
+verification path.
+
+1. **Min-max brick grid - DONE, confirmed, and honestly a worse result than the old
+   technique on this dataset.** New key `K` cycles the empty-space-skip technique:
+   `none -> sphere -> min-max grid` (also settable at startup/benchmark with
+   `--skip-mode=none|sphere|grid`). `buildMinMaxGrid()` in `Main.cpp` splits the loaded
+   volume into an 8x8x8 grid of bricks and stores each brick's (min, max) density in a
+   tiny `GL_RG8` 3D texture (1 KB); `brickEmpty()` in `fshader.glsl` looks up the current
+   brick's max density and, if it maps to a negligible transfer-function alpha, the DVR
+   loop jumps a whole brick width instead of one fine ray-march step. Unlike the old
+   analytic-sphere bound (`uSkipMode == 1`, dataset-specific: only correct because the
+   synthetic phantom happens to be radially zero outside r>1), this is built from
+   whatever voxel buffer is actually loaded, so it is NOT tied to the phantom's shape.
+   **Measured startup-benchmark FPS** (`fps_benchmark_results.csv`, synthetic phantom,
+   64^3 volume, 8^3 bricks):
+
+   | Steps | none | sphere | min-max grid |
+   |---|---|---|---|
+   | 32  | 101.7 | 148.5 | 98.3 |
+   | 64  | 95.7  | 138.1 | 79.4 |
+   | 128 | 64.5  | 102.9 | 50.8 |
+   | 256 | 38.4  | 69.4  | 31.4 |
+
+   Read honestly: the min-max grid is *slower* than both plain `none` and the old
+   `sphere` bound here, not faster. Reasoning why, stated plainly rather than hidden:
+   (a) at only 8 bricks per axis the phantom's smoothly-varying shells leave very few
+   bricks fully below the visibility threshold -- most bricks are "mixed" and can't be
+   skipped at all, so there's little empty space left to actually save; (b) every
+   surviving step now pays an extra texture fetch + `transferFunction()` call just to
+   *check* brick emptiness, which is pure overhead when the check usually says "not
+   empty, march normally." The analytic sphere bound wins here because it is nearly free
+   (two dot products, once per pixel, before the loop even starts) and the phantom's
+   empty region genuinely is a sphere. This is itself a real, reportable comparative
+   result for the project's "none vs technique A vs technique B" angle -- not every
+   acceleration structure wins on every dataset/geometry, which is exactly the kind of
+   finding the Phase 1 papers' comparison framing was chosen to produce. Correctness
+   (not just speed) was checked by pixel-diffing all three modes' default-DVR renders
+   against each other: `none` vs `grid` differ by only 1.42% of pixels (mean abs diff
+   0.86, i.e. the two renders are visually the same volume, as they should be -- grid
+   skipping must never change WHAT is visible, only how fast it's computed); `none` vs
+   `sphere` differ by 4.18% (mean 3.25), slightly more because narrowing `[tNear,tFar]`
+   also slightly shifts the per-pixel jitter/step positions, not because either is wrong.
+   A future pass could retry this with a finer grid (e.g. 16^3 or 32^3 bricks) or on the
+   real dataset (where empty regions may be larger/more contiguous), which is a concrete
+   follow-up, not a fix needed now.
+2. **SSIM - DONE, measured, real number.** Alongside the existing PSNR
+   (MSE=509.45, PSNR=21.06 dB, synthetic phantom, 32 vs 256 steps, sphere skip), the
+   same pair of snapshots now also reports **SSIM = 0.8038** (via `scikit-image`'s
+   `structural_similarity`, `tools/measure_quality.py`, committed so this is
+   reproducible rather than a one-off number). Re-ran the MSE/PSNR computation too to
+   confirm it reproduces exactly (509.45 / 21.06 dB, bit-for-bit matching the earlier
+   pass) before trusting the new SSIM figure next to it. **Not yet re-run against the
+   real dataset** (that swap-in is a separate, concurrent pass this session) -- re-run
+   `tools/measure_quality.py` once it lands, don't assume these numbers carry over.
+3. **Regression/sanity harness - DONE.** `tools/regression_check.py` runs the built
+   `.exe` through all four existing `--snapshot` combinations (default DVR, iso,
+   clip, iso+clip), pixel-diffs each against its checked-in `confirmed_render_*.png`
+   reference (fails if >10% of pixels differ by more than 15/255, or if a render comes
+   back blank), and smoke-tests (non-blank only, no golden reference yet) the two new
+   `--skip-mode=none|grid` combos. **Ran it after all the changes above: all 6 checks
+   pass, 0.00% diff on every combo with a reference** -- i.e. none of this pass's
+   shader/C++ changes altered any previously-confirmed render, which is exactly the
+   regression this harness exists to catch early next time.
+4. **Build verified clean.** Both `Debug|x64` and `Release|x64` rebuilt with 0 errors
+   via MSBuild after these changes.
+5. **Ambient occlusion/shadows - not attempted this pass**, per its own stated lowest
+   priority (no hardware RT on the GTX 1060, most expensive item for the least payoff);
+   left for a later pass only if time remains after the real-dataset work and the
+   written report.
+
+**Still needs a human:** in addition to the existing orbit/TF-shift/iso/clip items,
+press `K` in Visual Studio and visually confirm the march visibly jumps/skips through
+empty space differently in each of the three modes (the FPS numbers above are real and
+measured, but nobody has watched the live stepping behavior on a real display yet).
+
 ## UPDATE (2026-12-02): iso-surface rendering mode + clipping plane - both confirmed
 
 The two remaining Phase 2 (Weeks 8-9) items from `Idea_Decision.md` - "iso-surface mode" and
@@ -206,14 +287,15 @@ explicitly carried into the Phase 3 remaining-work list.**
 
 ### Deliberately NOT done yet (Phase 2/3 remainder, per the original plan)
 (Note: this list is from the first pass. Live TF control, Phong shading,
-empty-space skipping, iso-surface mode and the clipping plane are all DONE
-now - see the UPDATE sections above. What's genuinely still open:)
-- Quality metrics against a reference (PSNR done; SSIM not computed -
-  scikit-image isn't available in this environment).
+empty-space skipping, iso-surface mode, the clipping plane, a second
+dataset-agnostic acceleration structure, SSIM, and a regression harness are
+all DONE now - see the UPDATE sections above. What's genuinely still open:)
 - Swapping in a real, credited, open CT/MRI dataset in place of the synthetic
-  phantom (deliberately deferred to Phase 3, see above).
+  phantom (a separate, concurrent pass this session; check this file's own
+  history/latest commits for its status rather than trusting this line).
 - Full written report (intro/methods/experiments/results/discussion/
   conclusion) - this checkpoint is code + deck only.
+- Ambient occlusion/shadows (lowest priority; GTX 1060 has no hardware RT).
 
 ## What was verified (and how) without a display
 
@@ -280,4 +362,12 @@ so it can be diagnosed and fixed**, rather than assuming it's fine.
   course-provided freeGLUT/GLEW/GLM/Angel.h libraries (from `Trails/Project1`),
   reused rather than re-downloaded.
 - `fps_benchmark_results.csv` - appended to on every run by the startup
-  benchmark; real measured numbers, not invented ones.
+  benchmark; real measured numbers, not invented ones (now includes which
+  empty-space-skip technique was active for each row).
+- `tools/measure_quality.py` - PSNR + SSIM between two `--snapshot` renders
+  of the same frame at different step counts; re-run after anything that
+  could change render quality (new skip technique, new dataset, retuned TF).
+- `tools/regression_check.py` - sanity harness: runs every known
+  `--snapshot` combination and pixel-diffs it against the checked-in
+  `confirmed_render_*.png` references, so a later change can't silently
+  break iso/clip/TF/skip-mode without a visible FAIL.

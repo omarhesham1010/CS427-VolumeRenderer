@@ -35,6 +35,7 @@
 //   ; / '             - lower/raise the iso-surface threshold (iso mode only)
 //   C                 - toggle the clipping plane on/off
 //   < / >             - slide the clipping plane along its normal
+//   K                 - cycle the empty-space-skip technique: none -> sphere -> min-max grid
 //   ESC               - quit
 //
 // Non-interactive verification flags (see README.md "Verification"):
@@ -44,6 +45,9 @@
 //   --snapshot-tf=F              force the TF shift to F (bypasses [ /], for TF-control proof)
 //   --snapshot-mode=iso|dvr      force the render mode (bypasses M, for iso-surface proof)
 //   --snapshot-clip              force the clipping plane on (bypasses C, for clip-plane proof)
+//   --skip-mode=none|sphere|grid force the empty-space-skip technique (bypasses K; also sets the
+//                                 technique used by the startup FPS benchmark, for the Phase 3
+//                                 "none vs sphere vs min-max grid" comparison)
 
 #include <GL/glew.h>
 #include <GL/freeglut.h>
@@ -59,8 +63,19 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <algorithm>
 
 namespace Angel { GLuint InitShader(const char* vShaderFile, const char* fShaderFile); }
+
+static const char* skipModeName(int mode)
+{
+    switch (mode) {
+    case 0: return "none";
+    case 1: return "sphere";
+    case 2: return "minmax-grid";
+    default: return "unknown";
+    }
+}
 
 // ---------------------------------------------------------------- globals
 static int gWindowW = 900, gWindowH = 700;
@@ -68,12 +83,28 @@ static int gWindowW = 900, gWindowH = 700;
 static GLuint gProgram = 0;
 static GLuint gVao = 0, gVbo = 0;
 static GLuint gVolumeTex = 0;
+static GLuint gSkipTex = 0; // min-max brick grid, see buildMinMaxGrid()
 
 static GLint gLocModel = -1, gLocView = -1, gLocProjection = -1;
 static GLint gLocVolume = -1, gLocCameraPos = -1, gLocSteps = -1;
 static GLint gLocTFShift = -1, gLocVoxelStep = -1;
 static GLint gLocRenderMode = -1, gLocIsoValue = -1;
 static GLint gLocClipEnabled = -1, gLocClipNormal = -1, gLocClipOffset = -1;
+static GLint gLocSkipMode = -1, gLocSkipTex = -1, gLocSkipGridN = -1;
+
+// Phase 3 acceleration-structure comparison (key 'K' cycles through modes):
+// this is the actual "technique vs technique" comparison the Phase 1 papers
+// were chosen for -- see Idea_Decision.md ("none vs min-max grid vs distance
+// map"). 0 = no empty-space skip at all (just the cube bound). 1 = the
+// original analytic-sphere bound (dataset-specific: only correct while the
+// loaded volume is radially zero outside r>1, as the synthetic phantom is).
+// 2 = a real, DATASET-AGNOSTIC min-max brick grid (see buildMinMaxGrid()):
+// built on the CPU from whatever voxel buffer is actually loaded, so it
+// keeps working once a real scanned dataset replaces the synthetic phantom.
+static int gSkipMode = 1; // default matches the project's previous always-on sphere skip
+// (per-axis brick-grid dimensions, gSkipGridNX/NY/NZ, are computed once the
+// volume is loaded -- see initVolumeTexture() -- since they now depend on
+// the loaded dataset's actual, possibly non-cubic, per-axis voxel counts.)
 
 // live transfer-function control (keys '[' / ']'): a real, keyboard-driven
 // TF-editor MVP per the course's no-GUI-toolkit constraint -- see fshader.glsl.
@@ -111,7 +142,30 @@ static int   gBenchPhaseStartMs = 0;
 static const int kBenchPhaseDurationMs = 1500;
 static FILE* gBenchLog = nullptr;
 
-static int gVolumeN = 64; // NxNxN synthetic volume resolution
+static int gVolumeN = 64; // NxNxN synthetic volume resolution (synthetic-phantom mode only)
+
+// Phase 3 real-dataset swap-in: the actually-loaded volume's per-axis voxel
+// counts. Equal to (gVolumeN,gVolumeN,gVolumeN) in synthetic mode; set to the
+// real dataset's true (possibly non-cubic) dimensions once loaded. Needed
+// because glTexImage3D and the gradient voxel-step must use the REAL per-axis
+// size, not assume a cube.
+static int gVolumeNX = 64, gVolumeNY = 64, gVolumeNZ = 64;
+
+// --dataset=PATH / --synthetic (default: load the real dataset if present,
+// documented fallback to the synthetic phantom otherwise -- see README.md
+// "Real dataset swap-in"). Default path is the MNI ICBM152 T1 MRI template
+// (256x256x109, 8-bit raw, no header) sourced from three.js's own bundled
+// teaching volume (itself re-licensed from McGill/MNI, see dataset/Readme.txt).
+static bool gUseRealDataset = true;
+static std::string gRealDatasetPath = "dataset/head256x256x109";
+static const int kRealDatasetDims[3] = { 256, 256, 109 };
+
+// Anisotropic display scale (see displayModelMatrix()): the real dataset's
+// voxels are isotropic (MNI template is resampled to 1mm^3), but it has fewer
+// slices (109) than in-plane resolution (256x256), so its PHYSICAL extent is
+// not a cube -- the short axis must be drawn shorter, or the head looks
+// stretched/squashed. Computed once after the volume is loaded.
+static glm::vec3 gVolumeAspectScale(1.0f, 1.0f, 1.0f);
 
 // --- one-shot screenshot mode: run with --snapshot to render a single frame,
 // dump it to render_snapshot.ppm next to the .exe, and exit immediately.
@@ -179,6 +233,107 @@ static float valueNoise3D(glm::vec3 p)
     return glm::mix(y0, y1, u.z);
 }
 
+// Builds a (gridN)^3 min-max brick grid from whatever N^3 voxel buffer is
+// passed in -- deliberately generic over the buffer's CONTENT (synthetic
+// phantom today, a real scanned dataset once that lands): each brick stores
+// the min and max density among the voxels it covers, in two channels
+// (R=min, G=max) of a small GL_RG8 3D texture. The fragment shader uses the
+// max channel to decide "is there anything visible at all in this whole
+// brick" (see brickEmpty() in fshader.glsl) and skips the entire brick in
+// one step if not -- a real, portable empty-space-skip technique, unlike
+// the analytic-sphere bound above which only works because THIS PARTICULAR
+// phantom happens to be radially zero outside r>1.
+// Generalized over arbitrary (possibly non-cubic, possibly not evenly
+// divisible by the brick size) NX x NY x NZ volumes -- needed once a real
+// dataset (256x256x109, not a multiple of 8 along Z) replaced the synthetic
+// 64^3 cube this function was first written for. `brick` is a FIXED voxel
+// count per axis (not a fixed grid-cell count); the grid dimensions are
+// derived as ceil(N/brick) per axis, with the last brick on each axis
+// clamped to whatever voxels actually remain (a partial brick, not a
+// skipped one -- its min/max still correctly cover its real voxels).
+static std::vector<unsigned char> buildMinMaxGrid(const std::vector<unsigned char>& voxels,
+    int nx, int ny, int nz, int brick, int& outGridNX, int& outGridNY, int& outGridNZ)
+{
+    outGridNX = (nx + brick - 1) / brick;
+    outGridNY = (ny + brick - 1) / brick;
+    outGridNZ = (nz + brick - 1) / brick;
+    std::vector<unsigned char> grid(
+        static_cast<size_t>(outGridNX) * outGridNY * outGridNZ * 2, 0);
+
+    for (int bz = 0; bz < outGridNZ; ++bz) {
+        int z0 = bz * brick, z1 = std::min(z0 + brick, nz);
+        for (int by = 0; by < outGridNY; ++by) {
+            int y0 = by * brick, y1 = std::min(y0 + brick, ny);
+            for (int bx = 0; bx < outGridNX; ++bx) {
+                int x0 = bx * brick, x1 = std::min(x0 + brick, nx);
+                unsigned char lo = 255, hi = 0;
+                for (int z = z0; z < z1; ++z) {
+                    for (int y = y0; y < y1; ++y) {
+                        for (int x = x0; x < x1; ++x) {
+                            unsigned char v = voxels[(static_cast<size_t>(z) * ny + y) * nx + x];
+                            lo = std::min(lo, v);
+                            hi = std::max(hi, v);
+                        }
+                    }
+                }
+                size_t bi = (static_cast<size_t>(bz) * outGridNY + by) * outGridNX + bx;
+                grid[bi * 2 + 0] = lo;
+                grid[bi * 2 + 1] = hi;
+            }
+        }
+    }
+    return grid;
+}
+
+// ---------------------------------------------------------------- real dataset
+// Loads a raw, headerless, 8-bit-per-voxel volume (exactly the MNI
+// head256x256x109 layout: X fastest-varying, then Y, then Z -- the standard
+// convention glTexImage3D itself expects, confirmed against this exact file
+// by inspecting its per-slice content: see README.md "Real dataset swap-in"
+// for the brightness-profile check that verified the axis order rather than
+// assuming it). Returns an empty vector on any failure (missing file, wrong
+// size) so the caller can fall back to the synthetic phantom instead of
+// crashing or silently rendering garbage.
+static std::vector<unsigned char> loadRealVolume(const std::string& path, int nx, int ny, int nz)
+{
+    size_t expectedBytes = static_cast<size_t>(nx) * ny * nz;
+    FILE* f = nullptr;
+    fopen_s(&f, path.c_str(), "rb");
+    if (!f) {
+        printf("[VolumeRenderer] real dataset not found at '%s' -- falling back to synthetic phantom\n",
+               path.c_str());
+        return {};
+    }
+    std::vector<unsigned char> raw(expectedBytes);
+    size_t got = fread(raw.data(), 1, expectedBytes, f);
+    fclose(f);
+    if (got != expectedBytes) {
+        printf("[VolumeRenderer] real dataset '%s' is %zu bytes, expected %zu (%dx%dx%d) "
+               "-- falling back to synthetic phantom\n", path.c_str(), got, expectedBytes, nx, ny, nz);
+        return {};
+    }
+
+    // The MNI template's raw intensities only use the low end of the 8-bit
+    // range (measured max = 159, not 255 -- see README.md), which would make
+    // the existing transfer function's upper stops (tuned for a 0-255
+    // phantom) never trigger. Linearly rescale the ACTUAL [min,max] found in
+    // this file to the full [0,255] range -- a standard, honestly-disclosed
+    // normalization step (not fabricating any structure: every voxel's
+    // relative ordering and the shape of the intensity distribution are
+    // preserved exactly, only the scale changes), so the unmodified 5-stop
+    // transfer function sees the same kind of normalized-density range it
+    // was designed for.
+    unsigned char lo = 255, hi = 0;
+    for (unsigned char v : raw) { lo = std::min(lo, v); hi = std::max(hi, v); }
+    printf("[VolumeRenderer] real dataset '%s' loaded: %dx%dx%d voxels, raw intensity range [%d,%d] "
+           "-- rescaling to [0,255]\n", path.c_str(), nx, ny, nz, (int)lo, (int)hi);
+    if (hi > lo) {
+        float scale = 255.0f / (float)(hi - lo);
+        for (unsigned char& v : raw) v = static_cast<unsigned char>((v - lo) * scale + 0.5f);
+    }
+    return raw;
+}
+
 // Builds an N^3 density field: three concentric shells ("skin", "skull",
 // "brain core" -- a stand-in for real CT bands, NOT real anatomy) plus a
 // touch of value noise so it isn't perfectly smooth/synthetic-looking.
@@ -237,9 +392,47 @@ static const float kCubeVerts[] = {
 };
 
 // ---------------------------------------------------------------- init
+static int gSkipGridNX = 8, gSkipGridNY = 8, gSkipGridNZ = 8;
+
 static void initVolumeTexture()
 {
-    std::vector<unsigned char> voxels = buildSyntheticVolume(gVolumeN);
+    std::vector<unsigned char> voxels;
+    bool loadedReal = false;
+    if (gUseRealDataset) {
+        voxels = loadRealVolume(gRealDatasetPath, kRealDatasetDims[0], kRealDatasetDims[1], kRealDatasetDims[2]);
+        if (!voxels.empty()) {
+            gVolumeNX = kRealDatasetDims[0];
+            gVolumeNY = kRealDatasetDims[1];
+            gVolumeNZ = kRealDatasetDims[2];
+            loadedReal = true;
+        }
+    }
+    if (!loadedReal) {
+        voxels = buildSyntheticVolume(gVolumeN);
+        gVolumeNX = gVolumeNY = gVolumeNZ = gVolumeN;
+        printf("[VolumeRenderer] synthetic volume uploaded: %dx%dx%d voxels (%.1f KB)\n",
+               gVolumeNX, gVolumeNY, gVolumeNZ, voxels.size() / 1024.0f);
+        // Sphere-bound empty-space skip (uSkipMode==1) is only geometrically
+        // valid for THIS shape (radially zero outside r>1); default to it
+        // for parity with earlier passes' measurements.
+    } else {
+        printf("[VolumeRenderer] real dataset uploaded: %dx%dx%d voxels (%.1f KB) -- "
+               "MNI ICBM152 T1 MRI template, see dataset/Readme.txt for license\n",
+               gVolumeNX, gVolumeNY, gVolumeNZ, voxels.size() / 1024.0f);
+        // The analytic-sphere bound is WRONG for this dataset (the head's
+        // actual empty region is not a sphere -- using it would clip away
+        // real anatomy near the box corners/edges). Default to the
+        // dataset-agnostic min-max grid instead; sphere mode (key 'K') is
+        // still selectable to demonstrate exactly why it's wrong here.
+        gSkipMode = 2;
+    }
+
+    // Physical-aspect correction (see gVolumeAspectScale's declaration):
+    // scale each axis by its voxel count relative to the LARGEST axis, so a
+    // non-cubic real dataset (256x256x109) is not stretched into a cube on
+    // screen. A no-op (1,1,1) for the synthetic phantom, which is already cubic.
+    int maxN = std::max(gVolumeNX, std::max(gVolumeNY, gVolumeNZ));
+    gVolumeAspectScale = glm::vec3((float)gVolumeNX / maxN, (float)gVolumeNY / maxN, (float)gVolumeNZ / maxN);
 
     glGenTextures(1, &gVolumeTex);
     glBindTexture(GL_TEXTURE_3D, gVolumeTex);
@@ -252,11 +445,30 @@ static void initVolumeTexture()
     glTexParameterfv(GL_TEXTURE_3D, GL_TEXTURE_BORDER_COLOR, borderColor);
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, gVolumeN, gVolumeN, gVolumeN, 0,
+    glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, gVolumeNX, gVolumeNY, gVolumeNZ, 0,
                  GL_RED, GL_UNSIGNED_BYTE, voxels.data());
 
-    printf("[VolumeRenderer] synthetic volume uploaded: %dx%dx%d voxels (%.1f KB)\n",
-           gVolumeN, gVolumeN, gVolumeN, voxels.size() / 1024.0f);
+    // Min-max brick grid for the skip-mode comparison (key 'K'): built from
+    // THIS SAME voxel buffer, so it automatically covers whatever dataset is
+    // actually loaded (synthetic phantom or the real scan) instead of
+    // assuming a spherical phantom like the analytic-sphere bound does.
+    // Fixed 8-voxel brick size on every axis (not a fixed brick COUNT), so it
+    // degrades gracefully on a non-cubic, non-power-of-2 dataset (109/8 ->
+    // 14 bricks, last one partial).
+    const int kBrickVoxels = 8;
+    std::vector<unsigned char> grid = buildMinMaxGrid(voxels, gVolumeNX, gVolumeNY, gVolumeNZ,
+        kBrickVoxels, gSkipGridNX, gSkipGridNY, gSkipGridNZ);
+    glGenTextures(1, &gSkipTex);
+    glBindTexture(GL_TEXTURE_3D, gSkipTex);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    glTexImage3D(GL_TEXTURE_3D, 0, GL_RG8, gSkipGridNX, gSkipGridNY, gSkipGridNZ, 0,
+                 GL_RG, GL_UNSIGNED_BYTE, grid.data());
+    printf("[VolumeRenderer] min-max skip grid uploaded: %dx%dx%d bricks (%.1f KB)\n",
+           gSkipGridNX, gSkipGridNY, gSkipGridNZ, grid.size() / 1024.0f);
 }
 
 static void init()
@@ -288,6 +500,9 @@ static void init()
     gLocClipEnabled = glGetUniformLocation(gProgram, "uClipEnabled");
     gLocClipNormal = glGetUniformLocation(gProgram, "uClipNormal");
     gLocClipOffset = glGetUniformLocation(gProgram, "uClipOffset");
+    gLocSkipMode = glGetUniformLocation(gProgram, "uSkipMode");
+    gLocSkipTex = glGetUniformLocation(gProgram, "uSkipTex");
+    gLocSkipGridN = glGetUniformLocation(gProgram, "uSkipGridN");
 
     initVolumeTexture();
 
@@ -310,7 +525,7 @@ static void init()
     fopen_s(&gBenchLog, "fps_benchmark_results.csv", "a");
     if (gBenchLog) {
         fseek(gBenchLog, 0, SEEK_END);
-        if (ftell(gBenchLog) == 0) fprintf(gBenchLog, "steps,avg_fps\n");
+        if (ftell(gBenchLog) == 0) fprintf(gBenchLog, "steps,avg_fps,skip_mode\n");
     }
     if (gSnapshotMode) {
         gBenchmarking = false;
@@ -320,10 +535,10 @@ static void init()
         if (gSnapshotModeOverride >= 0) gRenderMode = gSnapshotModeOverride;
         if (gSnapshotClipOverride) gClipEnabled = true;
         printf("[VolumeRenderer] snapshot mode: rendering one frame "
-               "(steps=%d, tfShift=%.3f, renderMode=%s, clip=%s) -> %s\n",
+               "(steps=%d, tfShift=%.3f, renderMode=%s, clip=%s, skipMode=%s) -> %s\n",
                gSnapshotStepsOverride > 0 ? gSnapshotStepsOverride : gStepOptions[gStepIndex],
                gTFShift, gRenderMode == 1 ? "iso" : "dvr",
-               gClipEnabled ? "on" : "off", gSnapshotOutName.c_str());
+               gClipEnabled ? "on" : "off", skipModeName(gSkipMode), gSnapshotOutName.c_str());
         return;
     }
 
@@ -367,10 +582,16 @@ static void display()
     glUniform1i(gLocClipEnabled, gClipEnabled ? 1 : 0);
     glUniform3fv(gLocClipNormal, 1, glm::value_ptr(kClipNormal));
     glUniform1f(gLocClipOffset, gClipOffset);
+    glUniform1i(gLocSkipMode, gSkipMode);
+    glUniform1i(gLocSkipGridN, gSkipGridN);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_3D, gVolumeTex);
     glUniform1i(gLocVolume, 0);
+
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_3D, gSkipTex);
+    glUniform1i(gLocSkipTex, 1);
 
     glBindVertexArray(gVao);
     glDrawArrays(GL_TRIANGLES, 0, 36);
@@ -396,7 +617,7 @@ static void idle()
             float fps = gBenchFrameCount / seconds;
             int steps = gStepOptions[gStepIndex];
             printf("[benchmark] steps=%d  avg FPS=%.1f\n", steps, fps);
-            if (gBenchLog) { fprintf(gBenchLog, "%d,%.2f\n", steps, fps); fflush(gBenchLog); }
+            if (gBenchLog) { fprintf(gBenchLog, "%d,%.2f,%s\n", steps, fps, skipModeName(gSkipMode)); fflush(gBenchLog); }
 
             gBenchIndex++;
             if (gBenchIndex >= 4) {
@@ -449,6 +670,9 @@ static void keyboard(unsigned char key, int, int)
               printf("[clip] offset = %.2f\n", gClipOffset); break;
     case '>': case '.': gClipOffset = glm::min(1.0f, gClipOffset + 0.05f);
               printf("[clip] offset = %.2f\n", gClipOffset); break;
+    case 'k': case 'K':
+        gSkipMode = (gSkipMode + 1) % 3;
+        printf("[skip] empty-space-skip technique = %s\n", skipModeName(gSkipMode)); break;
     }
 }
 
@@ -493,6 +717,10 @@ int main(int argc, char** argv)
             gSnapshotModeOverride = (mode == "iso") ? 1 : 0;
         }
         else if (arg == "--snapshot-clip") gSnapshotClipOverride = true;
+        else if (arg.rfind("--skip-mode=", 0) == 0) {
+            std::string mode = arg.substr(12);
+            gSkipMode = (mode == "none") ? 0 : (mode == "sphere") ? 1 : (mode == "grid" || mode == "minmax") ? 2 : gSkipMode;
+        }
     }
 
     glutInit(&argc, argv);
