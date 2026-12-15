@@ -1,0 +1,63 @@
+#version 430 core
+// Phase 3 (Week 13) GPU rewrite of the min-max brick grid: this used to be a
+// CPU triple-nested loop (buildMinMaxGrid() in Main.cpp, see git history) that
+// wrote into a GL_RG8 3D texture. The course explicitly requires compute
+// shaders + SSBOs as a demonstrated OpenGL skill, and this acceleration
+// structure is the project's own natural place to use them -- one invocation
+// per brick, each scanning its own small voxel block and writing straight
+// into a shader storage buffer that fshader.glsl reads directly (no texture
+// filtering/sampling semantics involved, just a flat indexed buffer, which is
+// exactly what an SSBO is for).
+//
+// local_size 4x4x4 is not accidental: it matches kBrickVoxels in Main.cpp, so
+// one dispatched WORK GROUP's 64 invocations cover one 4x4x4 voxel brick's
+// worth of compute-shader launches... no -- see below, corrected: each
+// INVOCATION (not group) handles one whole brick, so local_size here is just
+// a convenient group shape for dispatch; gl_GlobalInvocationID directly
+// indexes which brick this invocation owns.
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+uniform sampler3D uVolume;   // same GL_R8 3D texture fshader.glsl ray-marches
+uniform ivec3 uVolumeDims;   // NX, NY, NZ (the real dataset is non-cubic)
+uniform ivec3 uGridDims;     // bricks per axis = ceil(volumeDims / uBrickVoxels)
+uniform int uBrickVoxels;    // voxels per brick per axis (4, see Main.cpp)
+
+// Packed per-brick result: low byte = min density, next byte = max density
+// (both 0..255, matching the GL_R8 volume's own byte range) -- one uint per
+// brick, std430 layout so the C++ side's plain std::vector<uint32_t> matches
+// byte-for-byte with no padding surprises.
+layout(std430, binding = 0) writeonly buffer SkipGridBuffer {
+    uint uSkipGrid[];
+};
+
+void main()
+{
+    ivec3 brick = ivec3(gl_GlobalInvocationID);
+    if (any(greaterThanEqual(brick, uGridDims))) return; // past the grid's real extent
+
+    ivec3 v0 = brick * uBrickVoxels;
+    ivec3 v1 = min(v0 + ivec3(uBrickVoxels), uVolumeDims); // clamp: last brick per axis
+                                                            // may be partial (dataset
+                                                            // dims aren't always a
+                                                            // multiple of uBrickVoxels)
+
+    float lo = 1.0, hi = 0.0;
+    for (int z = v0.z; z < v1.z; ++z) {
+        for (int y = v0.y; y < v1.y; ++y) {
+            for (int x = v0.x; x < v1.x; ++x) {
+                // texelFetch, not texture(): exact byte-for-byte voxel values,
+                // no bilinear filtering, matching what the old CPU loop read
+                // directly out of its std::vector<unsigned char>.
+                float d = texelFetch(uVolume, ivec3(x, y, z), 0).r;
+                lo = min(lo, d);
+                hi = max(hi, d);
+            }
+        }
+    }
+
+    int idx = (brick.z * uGridDims.y + brick.y) * uGridDims.x + brick.x;
+    uint loByte = uint(clamp(lo, 0.0, 1.0) * 255.0 + 0.5);
+    uint hiByte = uint(clamp(hi, 0.0, 1.0) * 255.0 + 0.5);
+    uSkipGrid[idx] = (hiByte << 8) | loByte;
+}

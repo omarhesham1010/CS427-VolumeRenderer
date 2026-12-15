@@ -1,4 +1,7 @@
-#version 420 core
+#version 430 core
+// Bumped from 420 -> 430 (the course's project hardware/context already
+// requests GL 4.3, see glutInitContextVersion(4,3) in Main.cpp): the `buffer`
+// storage qualifier used by the SSBO below is GLSL 4.30+ only.
 // Ray-marched Direct Volume Rendering (DVR), front-to-back alpha compositing.
 //
 // Pipeline (see the presentation's "Architecture" slide for the full picture):
@@ -43,11 +46,23 @@ uniform float uClipOffset;
 // Phase 3 acceleration-structure comparison (key 'K'): which empty-space-skip
 // technique is active. 0 = none, 1 = the analytic-sphere bound further down
 // (dataset-specific), 2 = the min-max brick grid below (dataset-agnostic:
-// built on the CPU from whatever volume buffer is actually loaded, so it
-// keeps working once a real scanned dataset replaces the synthetic phantom).
+// built on the GPU by a compute shader, minmax.comp, from whatever volume
+// buffer is actually loaded, so it keeps working once a real scanned dataset
+// replaces the synthetic phantom -- see buildMinMaxGridGPU() in Main.cpp).
 uniform int uSkipMode;
-uniform sampler3D uSkipTex; // R = brick min density, G = brick max density
-uniform int uSkipGridN;     // bricks per axis
+uniform int uSkipGridN;       // conservative single brick count (max over axes), for the
+                               // brick-jump step size in the DVR loop below
+uniform ivec3 uSkipGridDims;  // actual per-axis brick counts, for indexing uSkipGrid
+
+// Same buffer minmax.comp (a compute shader) writes and brickvshader.glsl
+// also reads for the instanced debug overlay (key 'B') -- one packed uint
+// per brick: low byte = min density, next byte = max density, both 0..255.
+// A flat SSBO has no sampler-style normalized-coordinate/filtering support,
+// unlike the GL_RG8 3D texture this replaced, so brickEmpty() below indexes
+// it manually instead of calling texture().
+layout(std430, binding = 0) readonly buffer SkipGridBuffer {
+    uint uSkipGrid[];
+};
 
 // --- simple 5-stop transfer function: density in [0,1] -> (rgb, alpha) ---
 // Loosely modeled after a CT windowing ramp: near-empty air, faint soft
@@ -196,8 +211,11 @@ vec2 clipPlaneIntersect(vec3 origin, vec3 dir)
 // speedup) for a correct, artifact-free image.
 bool brickEmpty(vec3 pos)
 {
-    vec3 skipCoord = pos * 0.5 + 0.5; // [-1,1]^3 -> [0,1]^3, same mapping as uVolume
-    float maxDensity = texture(uSkipTex, skipCoord).g;
+    vec3 uvw = pos * 0.5 + 0.5; // [-1,1]^3 -> [0,1]^3, same mapping as uVolume
+    ivec3 b = clamp(ivec3(uvw * vec3(uSkipGridDims)), ivec3(0), uSkipGridDims - ivec3(1));
+    int idx = (b.z * uSkipGridDims.y + b.y) * uSkipGridDims.x + b.x;
+    uint cell = uSkipGrid[idx];
+    float maxDensity = float((cell >> 8) & 0xFFu) / 255.0;
     return transferFunction(maxDensity).a <= 1e-4;
 }
 

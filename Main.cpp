@@ -36,6 +36,8 @@
 //   C                 - toggle the clipping plane on/off
 //   < / >             - slide the clipping plane along its normal
 //   K                 - cycle the empty-space-skip technique: none -> sphere -> min-max grid
+//   B                 - toggle the instanced min-max-brick-grid wireframe overlay (see
+//                        buildMinMaxGridGPU()/minmax.comp and brickvshader.glsl)
 //   ESC               - quit
 //
 // Non-interactive verification flags (see README.md "Verification"):
@@ -45,6 +47,8 @@
 //   --snapshot-tf=F              force the TF shift to F (bypasses [ /], for TF-control proof)
 //   --snapshot-mode=iso|dvr      force the render mode (bypasses M, for iso-surface proof)
 //   --snapshot-clip              force the clipping plane on (bypasses C, for clip-plane proof)
+//   --snapshot-bricks            force the instanced brick-grid overlay on (bypasses B, for
+//                                 compute-shader/SSBO/instanced-rendering proof)
 //   --skip-mode=none|sphere|grid force the empty-space-skip technique (bypasses K; also sets the
 //                                 technique used by the startup FPS benchmark, for the Phase 3
 //                                 "none vs sphere vs min-max grid" comparison)
@@ -53,6 +57,57 @@
 
 #include <GL/glew.h>
 #include <GL/freeglut.h>
+#include <Windows.h> // wglGetProcAddress, see loadGL43Functions() below
+#include <cstdio>
+
+// The course-provided GLEW copy (include/GL/glew.h, from the labs' own
+// Libraries & Includes.zip -- confirmed the SAME old version is still
+// bundled in the newer Lab 8&9/Lab 10 zips too, so there is no newer
+// course-provided copy to switch to) predates OpenGL 4.3 and has ZERO
+// compute-shader/SSBO support (checked: grep for GL_COMPUTE_SHADER,
+// glDispatchCompute, GL_SHADER_STORAGE_BUFFER in glew.h all return nothing).
+// Rather than replace the course's own unmodified library copy (see
+// README.md's file map: "unmodified copies ... reused rather than
+// re-downloaded"), the handful of GL 4.3 entry points/enums this project's
+// compute-shader + SSBO work actually needs are declared and loaded here
+// manually with wglGetProcAddress -- literally the same mechanism GLEW uses
+// internally, just written out explicitly for the few symbols this older
+// GLEW is missing.
+#ifndef GL_COMPUTE_SHADER
+#define GL_COMPUTE_SHADER 0x91B9
+#endif
+#ifndef GL_SHADER_STORAGE_BUFFER
+#define GL_SHADER_STORAGE_BUFFER 0x90D2
+#endif
+#ifndef GL_SHADER_STORAGE_BARRIER_BIT
+#define GL_SHADER_STORAGE_BARRIER_BIT 0x00002000
+#endif
+#ifndef GL_DYNAMIC_COPY
+#define GL_DYNAMIC_COPY 0x88EA
+#endif
+
+typedef void (APIENTRY* PFNGLDISPATCHCOMPUTEPROC_)(GLuint, GLuint, GLuint);
+typedef void (APIENTRY* PFNGLMEMORYBARRIERPROC_)(GLbitfield);
+
+static PFNGLDISPATCHCOMPUTEPROC_ pglDispatchCompute = nullptr;
+static PFNGLMEMORYBARRIERPROC_ pglMemoryBarrier = nullptr;
+// glBindBufferBase (GL 3.0, from transform-feedback/UBO support) and
+// glGenBuffers/glBindBuffer/glBufferData (generic GL 1.5+, any GLenum
+// target) are ALL already in this GLEW -- only these two GL-4.3-specific
+// entry points are actually missing and need manual loading.
+
+static void loadGL43Functions()
+{
+    pglDispatchCompute = (PFNGLDISPATCHCOMPUTEPROC_)wglGetProcAddress("glDispatchCompute");
+    pglMemoryBarrier = (PFNGLMEMORYBARRIERPROC_)wglGetProcAddress("glMemoryBarrier");
+    if (!pglDispatchCompute || !pglMemoryBarrier) {
+        fprintf(stderr, "[VolumeRenderer] this GPU/driver does not expose GL 4.3 "
+                "compute-shader/SSBO entry points -- cannot continue\n");
+        exit(EXIT_FAILURE);
+    }
+}
+#define glDispatchCompute pglDispatchCompute
+#define glMemoryBarrier pglMemoryBarrier
 
 #define GLM_ENABLE_EXPERIMENTAL
 #include <glm/glm.hpp>
@@ -64,6 +119,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstdint>
 #include <string>
 #include <algorithm>
 
@@ -85,14 +141,30 @@ static int gWindowW = 900, gWindowH = 700;
 static GLuint gProgram = 0;
 static GLuint gVao = 0, gVbo = 0;
 static GLuint gVolumeTex = 0;
-static GLuint gSkipTex = 0; // min-max brick grid, see buildMinMaxGrid()
+
+// Phase 3 (Week 13) GPU rewrite: the min-max brick grid used to be a CPU
+// array uploaded as a GL_RG8 3D texture (see git history / README.md). It is
+// now computed BY a compute shader (minmax.comp) directly INTO a shader
+// storage buffer that fshader.glsl reads with a plain indexed lookup -- the
+// course's explicit "compute shaders + SSBOs" requirement, applied to a
+// feature the project already needed rather than bolted on separately.
+static GLuint gMinMaxComputeProgram = 0;
+static GLuint gSkipSSBO = 0;
+
+// Phase 3 (Week 13) instanced-rendering demo (key 'B'): draws one wireframe
+// box per min-max grid brick in a single glDrawArraysInstanced call, reading
+// the SAME gSkipSSBO the ray marcher uses -- see brickvshader.glsl.
+static GLuint gBrickProgram = 0;
+static GLuint gBrickVao = 0, gBrickVbo = 0;
+static GLint gBrickLocModel = -1, gBrickLocView = -1, gBrickLocProjection = -1, gBrickLocGridDims = -1;
+static bool gShowBrickOverlay = false;
 
 static GLint gLocModel = -1, gLocView = -1, gLocProjection = -1;
 static GLint gLocVolume = -1, gLocCameraPos = -1, gLocSteps = -1;
 static GLint gLocTFShift = -1, gLocVoxelStep = -1;
 static GLint gLocRenderMode = -1, gLocIsoValue = -1;
 static GLint gLocClipEnabled = -1, gLocClipNormal = -1, gLocClipOffset = -1;
-static GLint gLocSkipMode = -1, gLocSkipTex = -1, gLocSkipGridN = -1;
+static GLint gLocSkipMode = -1, gLocSkipGridN = -1, gLocSkipGridDims = -1;
 
 // Phase 3 acceleration-structure comparison (key 'K' cycles through modes):
 // this is the actual "technique vs technique" comparison the Phase 1 papers
@@ -181,6 +253,7 @@ static int gSnapshotStepsOverride = -1;   // --snapshot-steps=N : drive uSteps d
 static float gSnapshotTFOverride = -999.f; // --snapshot-tf=F   : drive gTFShift directly
 static int gSnapshotModeOverride = -1;     // --snapshot-mode=iso|dvr : drive gRenderMode directly
 static bool gSnapshotClipOverride = false; // --snapshot-clip        : force the clip plane on
+static bool gSnapshotBricksOverride = false; // --snapshot-bricks   : force the instanced brick overlay on
 
 static void dumpSnapshotPPM()
 {
@@ -237,56 +310,119 @@ static float valueNoise3D(glm::vec3 p)
     return glm::mix(y0, y1, u.z);
 }
 
-// Builds a (gridN)^3 min-max brick grid from whatever N^3 voxel buffer is
-// passed in -- deliberately generic over the buffer's CONTENT (synthetic
-// phantom today, a real scanned dataset once that lands): each brick stores
-// the min and max density among the voxels it covers, in two channels
-// (R=min, G=max) of a small GL_RG8 3D texture. The fragment shader uses the
-// max channel to decide "is there anything visible at all in this whole
-// brick" (see brickEmpty() in fshader.glsl) and skips the entire brick in
-// one step if not -- a real, portable empty-space-skip technique, unlike
-// the analytic-sphere bound above which only works because THIS PARTICULAR
-// phantom happens to be radially zero outside r>1.
-// Generalized over arbitrary (possibly non-cubic, possibly not evenly
-// divisible by the brick size) NX x NY x NZ volumes -- needed once a real
-// dataset (256x256x109, not a multiple of 8 along Z) replaced the synthetic
-// 64^3 cube this function was first written for. `brick` is a FIXED voxel
-// count per axis (not a fixed grid-cell count); the grid dimensions are
-// derived as ceil(N/brick) per axis, with the last brick on each axis
-// clamped to whatever voxels actually remain (a partial brick, not a
-// skipped one -- its min/max still correctly cover its real voxels).
-static std::vector<unsigned char> buildMinMaxGrid(const std::vector<unsigned char>& voxels,
-    int nx, int ny, int nz, int brick, int& outGridNX, int& outGridNY, int& outGridNZ)
+// Reads a whole file into a NULL-terminated heap buffer, same contract as
+// InitShader.cpp's private readShaderSource() -- duplicated rather than
+// shared because that one is file-local (static) inside a course-provided
+// file we deliberately leave unmodified (see README.md's file map).
+static char* readWholeFile(const char* path)
+{
+    FILE* fp = nullptr;
+    fopen_s(&fp, path, "rb");
+    if (!fp) return nullptr;
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    char* buf = new char[size + 1];
+    fread(buf, 1, size, fp);
+    buf[size] = '\0';
+    fclose(fp);
+    return buf;
+}
+
+// Compiles a single standalone compute-shader program. Angel::InitShader
+// (InitShader.cpp) only handles vertex+fragment pairs, so compute shaders
+// need their own small loader -- same compile/link error-checking style,
+// just for one GL_COMPUTE_SHADER stage instead of two.
+static GLuint compileComputeProgram(const char* path)
+{
+    char* source = readWholeFile(path);
+    if (!source) {
+        fprintf(stderr, "Failed to read %s\n", path);
+        exit(EXIT_FAILURE);
+    }
+
+    GLuint shader = glCreateShader(GL_COMPUTE_SHADER);
+    glShaderSource(shader, 1, (const GLchar**)&source, NULL);
+    glCompileShader(shader);
+    delete[] source;
+
+    GLint compiled = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+    if (!compiled) {
+        GLint logSize = 0;
+        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logSize);
+        std::vector<char> log(logSize);
+        glGetShaderInfoLog(shader, logSize, NULL, log.data());
+        fprintf(stderr, "%s failed to compile:\n%s\n", path, log.data());
+        exit(EXIT_FAILURE);
+    }
+
+    GLuint program = glCreateProgram();
+    glAttachShader(program, shader);
+    glLinkProgram(program);
+
+    GLint linked = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        GLint logSize = 0;
+        glGetProgramiv(program, GL_INFO_LOG_LENGTH, &logSize);
+        std::vector<char> log(logSize);
+        glGetProgramInfoLog(program, logSize, NULL, log.data());
+        fprintf(stderr, "%s failed to link:\n%s\n", path, log.data());
+        exit(EXIT_FAILURE);
+    }
+    glDeleteShader(shader);
+    return program;
+}
+
+// Builds the (gridNX x gridNY x gridNZ) min-max brick grid ON THE GPU: one
+// compute-shader invocation per brick (minmax.comp), each scanning its own
+// small voxel block of `uVolume` and writing a packed (min,max) uint straight
+// into `gSkipSSBO` -- replaces the old CPU triple-nested-loop version (see
+// git history) with the course's required compute-shader + SSBO pipeline,
+// applied to an acceleration structure the project already needed rather
+// than bolted on as a separate demo. Deliberately generic over the volume's
+// actual (possibly non-cubic, possibly not evenly divisible by `brick`)
+// NX x NY x NZ, same as the CPU version it replaces: the grid dimensions are
+// ceil(N/brick) per axis, and the compute shader itself clamps each brick's
+// scan range to whatever voxels actually remain on the last, partial brick.
+static void buildMinMaxGridGPU(int nx, int ny, int nz, int brick,
+    int& outGridNX, int& outGridNY, int& outGridNZ)
 {
     outGridNX = (nx + brick - 1) / brick;
     outGridNY = (ny + brick - 1) / brick;
     outGridNZ = (nz + brick - 1) / brick;
-    std::vector<unsigned char> grid(
-        static_cast<size_t>(outGridNX) * outGridNY * outGridNZ * 2, 0);
+    size_t totalBricks = static_cast<size_t>(outGridNX) * outGridNY * outGridNZ;
 
-    for (int bz = 0; bz < outGridNZ; ++bz) {
-        int z0 = bz * brick, z1 = std::min(z0 + brick, nz);
-        for (int by = 0; by < outGridNY; ++by) {
-            int y0 = by * brick, y1 = std::min(y0 + brick, ny);
-            for (int bx = 0; bx < outGridNX; ++bx) {
-                int x0 = bx * brick, x1 = std::min(x0 + brick, nx);
-                unsigned char lo = 255, hi = 0;
-                for (int z = z0; z < z1; ++z) {
-                    for (int y = y0; y < y1; ++y) {
-                        for (int x = x0; x < x1; ++x) {
-                            unsigned char v = voxels[(static_cast<size_t>(z) * ny + y) * nx + x];
-                            lo = std::min(lo, v);
-                            hi = std::max(hi, v);
-                        }
-                    }
-                }
-                size_t bi = (static_cast<size_t>(bz) * outGridNY + by) * outGridNX + bx;
-                grid[bi * 2 + 0] = lo;
-                grid[bi * 2 + 1] = hi;
-            }
-        }
-    }
-    return grid;
+    glGenBuffers(1, &gSkipSSBO);
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, gSkipSSBO);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, totalBricks * sizeof(uint32_t), nullptr, GL_DYNAMIC_COPY);
+    // Binding point 0: the SAME binding both minmax.comp (write) and
+    // fshader.glsl / brickvshader.glsl (read) declare in their
+    // `layout(std430, binding = 0) buffer` blocks. SSBO bindings are global
+    // GL state, not tied to one program, so this one glBindBufferBase call
+    // is enough for every later program that uses binding 0.
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, gSkipSSBO);
+
+    glUseProgram(gMinMaxComputeProgram);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_3D, gVolumeTex);
+    glUniform1i(glGetUniformLocation(gMinMaxComputeProgram, "uVolume"), 0);
+    glUniform3i(glGetUniformLocation(gMinMaxComputeProgram, "uVolumeDims"), nx, ny, nz);
+    glUniform3i(glGetUniformLocation(gMinMaxComputeProgram, "uGridDims"), outGridNX, outGridNY, outGridNZ);
+    glUniform1i(glGetUniformLocation(gMinMaxComputeProgram, "uBrickVoxels"), brick);
+
+    // One work group per 4x4x4 block of bricks (local_size in minmax.comp is
+    // 4x4x4); round up so a non-multiple-of-4 grid (e.g. 28 bricks along Z)
+    // still gets full coverage -- the shader itself discards invocations past
+    // uGridDims via its own bounds check.
+    GLuint groupsX = (outGridNX + 3) / 4, groupsY = (outGridNY + 3) / 4, groupsZ = (outGridNZ + 3) / 4;
+    glDispatchCompute(groupsX, groupsY, groupsZ);
+    glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+
+    glUseProgram(gProgram);
+    printf("[VolumeRenderer] min-max skip grid built on GPU (compute shader + SSBO): "
+           "%dx%dx%d bricks, %zu bytes\n", outGridNX, outGridNY, outGridNZ, totalBricks * sizeof(uint32_t));
 }
 
 // ---------------------------------------------------------------- real dataset
@@ -395,6 +531,22 @@ static const float kCubeVerts[] = {
      -1,-1, 1,   1,-1, 1,   1, 1, 1,   -1,-1, 1,   1, 1, 1,  -1, 1, 1,
 };
 
+// A unit wireframe cube [-0.5,0.5]^3, 12 edges as a GL_LINES list (24 verts,
+// no index buffer -- same non-indexed style as kCubeVerts above). Shared by
+// every brick instance in the instanced-rendering overlay (key 'B');
+// brickvshader.glsl scales+translates this per gl_InstanceID.
+static const float kBrickWireVerts[] = {
+    // bottom face (z = -0.5)
+    -.5f,-.5f,-.5f,  .5f,-.5f,-.5f,   .5f,-.5f,-.5f,  .5f, .5f,-.5f,
+     .5f, .5f,-.5f, -.5f, .5f,-.5f,  -.5f, .5f,-.5f, -.5f,-.5f,-.5f,
+    // top face (z = +0.5)
+    -.5f,-.5f, .5f,  .5f,-.5f, .5f,   .5f,-.5f, .5f,  .5f, .5f, .5f,
+     .5f, .5f, .5f, -.5f, .5f, .5f,  -.5f, .5f, .5f, -.5f,-.5f, .5f,
+    // vertical edges connecting the two faces
+    -.5f,-.5f,-.5f, -.5f,-.5f, .5f,   .5f,-.5f,-.5f,  .5f,-.5f, .5f,
+     .5f, .5f,-.5f,  .5f, .5f, .5f,  -.5f, .5f,-.5f, -.5f, .5f, .5f,
+};
+
 // ---------------------------------------------------------------- init
 static int gSkipGridNX = 8, gSkipGridNY = 8, gSkipGridNZ = 8;
 
@@ -458,27 +610,17 @@ static void initVolumeTexture()
     glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, gVolumeNX, gVolumeNY, gVolumeNZ, 0,
                  GL_RED, GL_UNSIGNED_BYTE, voxels.data());
 
-    // Min-max brick grid for the skip-mode comparison (key 'K'): built from
-    // THIS SAME voxel buffer, so it automatically covers whatever dataset is
-    // actually loaded (synthetic phantom or the real scan) instead of
-    // assuming a spherical phantom like the analytic-sphere bound does.
-    // Fixed 8-voxel brick size on every axis (not a fixed brick COUNT), so it
-    // degrades gracefully on a non-cubic, non-power-of-2 dataset (109/8 ->
-    // 14 bricks, last one partial).
+    // Min-max brick grid for the skip-mode comparison (key 'K'): built on the
+    // GPU from THIS SAME volume texture (buildMinMaxGridGPU() -> minmax.comp,
+    // a compute shader writing into gSkipSSBO), so it automatically covers
+    // whatever dataset is actually loaded (synthetic phantom or the real
+    // scan) instead of assuming a spherical phantom like the analytic-sphere
+    // bound does. Fixed 4-voxel brick size on every axis (not a fixed brick
+    // COUNT), so it degrades gracefully on a non-cubic, non-power-of-2
+    // dataset (109/4 -> 28 bricks, last one partial).
     const int kBrickVoxels = 4;
-    std::vector<unsigned char> grid = buildMinMaxGrid(voxels, gVolumeNX, gVolumeNY, gVolumeNZ,
-        kBrickVoxels, gSkipGridNX, gSkipGridNY, gSkipGridNZ);
-    glGenTextures(1, &gSkipTex);
-    glBindTexture(GL_TEXTURE_3D, gSkipTex);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-    glTexImage3D(GL_TEXTURE_3D, 0, GL_RG8, gSkipGridNX, gSkipGridNY, gSkipGridNZ, 0,
-                 GL_RG, GL_UNSIGNED_BYTE, grid.data());
-    printf("[VolumeRenderer] min-max skip grid uploaded: %dx%dx%d bricks (%.1f KB)\n",
-           gSkipGridNX, gSkipGridNY, gSkipGridNZ, grid.size() / 1024.0f);
+    buildMinMaxGridGPU(gVolumeNX, gVolumeNY, gVolumeNZ, kBrickVoxels,
+        gSkipGridNX, gSkipGridNY, gSkipGridNZ);
 }
 
 static void init()
@@ -511,10 +653,35 @@ static void init()
     gLocClipNormal = glGetUniformLocation(gProgram, "uClipNormal");
     gLocClipOffset = glGetUniformLocation(gProgram, "uClipOffset");
     gLocSkipMode = glGetUniformLocation(gProgram, "uSkipMode");
-    gLocSkipTex = glGetUniformLocation(gProgram, "uSkipTex");
     gLocSkipGridN = glGetUniformLocation(gProgram, "uSkipGridN");
+    gLocSkipGridDims = glGetUniformLocation(gProgram, "uSkipGridDims");
 
-    initVolumeTexture();
+    gMinMaxComputeProgram = compileComputeProgram("minmax.comp");
+    initVolumeTexture(); // dispatches gMinMaxComputeProgram once the volume texture exists
+
+    // Phase 3 (Week 13) instanced brick overlay (key 'B') -- a second,
+    // independent vertex+fragment program (Angel::InitShader handles any
+    // vertex/fragment pair, not just the main one), its own tiny unit
+    // wireframe-cube VAO/VBO, drawn with ONE glDrawArraysInstanced call
+    // (gSkipGridNX*NY*NZ instances) in display(). See brickvshader.glsl.
+    gBrickProgram = Angel::InitShader("brickvshader.glsl", "brickfshader.glsl");
+    glUseProgram(gBrickProgram);
+    gBrickLocModel = glGetUniformLocation(gBrickProgram, "model");
+    gBrickLocView = glGetUniformLocation(gBrickProgram, "view");
+    gBrickLocProjection = glGetUniformLocation(gBrickProgram, "projection");
+    gBrickLocGridDims = glGetUniformLocation(gBrickProgram, "uGridDims");
+
+    glGenVertexArrays(1, &gBrickVao);
+    glBindVertexArray(gBrickVao);
+    glGenBuffers(1, &gBrickVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, gBrickVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(kBrickWireVerts), kBrickWireVerts, GL_STATIC_DRAW);
+    GLint brickLocPos = glGetAttribLocation(gBrickProgram, "vPosition");
+    glEnableVertexAttribArray(brickLocPos);
+    glVertexAttribPointer(brickLocPos, 3, GL_FLOAT, GL_FALSE, 0, (void*)0);
+
+    glBindVertexArray(gVao); // restore the main cube's VAO as current
+    glUseProgram(gProgram);  // restore the main program as current
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); // let low-density regions
@@ -544,6 +711,7 @@ static void init()
         if (gSnapshotTFOverride > -998.f) gTFShift = gSnapshotTFOverride;
         if (gSnapshotModeOverride >= 0) gRenderMode = gSnapshotModeOverride;
         if (gSnapshotClipOverride) gClipEnabled = true;
+        if (gSnapshotBricksOverride) gShowBrickOverlay = true;
         printf("[VolumeRenderer] snapshot mode: rendering one frame "
                "(steps=%d, tfShift=%.3f, renderMode=%s, clip=%s, skipMode=%s) -> %s\n",
                gSnapshotStepsOverride > 0 ? gSnapshotStepsOverride : gStepOptions[gStepIndex],
@@ -572,6 +740,8 @@ static glm::vec3 cameraPosition()
 static void display()
 {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glUseProgram(gProgram); // two programs now exist (gProgram, gBrickProgram);
+                            // always start the frame on the main one
 
     glm::vec3 eye = cameraPosition();
     // Non-uniform display scale for a non-cubic dataset (see
@@ -618,17 +788,30 @@ static void display()
     // overshoots a thin feature on whichever axis has the finest brick grid.
     int skipGridMax = std::max(gSkipGridNX, std::max(gSkipGridNY, gSkipGridNZ));
     glUniform1i(gLocSkipGridN, skipGridMax);
+    // Per-axis grid dims, for the SSBO-indexed lookup in brickEmpty()
+    // (fshader.glsl) -- gSkipSSBO has no sampler/normalized-coordinate
+    // support, so the actual per-axis brick counts have to be passed through
+    // explicitly now (a plain texture() lookup used to do this implicitly).
+    glUniform3i(gLocSkipGridDims, gSkipGridNX, gSkipGridNY, gSkipGridNZ);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_3D, gVolumeTex);
     glUniform1i(gLocVolume, 0);
 
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_3D, gSkipTex);
-    glUniform1i(gLocSkipTex, 1);
-
     glBindVertexArray(gVao);
     glDrawArrays(GL_TRIANGLES, 0, 36);
+
+    if (gShowBrickOverlay) {
+        glUseProgram(gBrickProgram);
+        glUniformMatrix4fv(gBrickLocModel, 1, GL_FALSE, glm::value_ptr(model));
+        glUniformMatrix4fv(gBrickLocView, 1, GL_FALSE, glm::value_ptr(view));
+        glUniformMatrix4fv(gBrickLocProjection, 1, GL_FALSE, glm::value_ptr(projection));
+        glUniform3i(gBrickLocGridDims, gSkipGridNX, gSkipGridNY, gSkipGridNZ);
+        glBindVertexArray(gBrickVao);
+        GLsizei totalBricks = gSkipGridNX * gSkipGridNY * gSkipGridNZ;
+        glDrawArraysInstanced(GL_LINES, 0, 24, totalBricks);
+        glUseProgram(gProgram); // restore for next frame (also re-set at the top of display())
+    }
 
     if (gSnapshotMode) {
         glFinish(); // make sure rendering is complete before reading the backbuffer
@@ -660,7 +843,7 @@ static void idle()
                 printf("[VolumeRenderer] benchmark done -> fps_benchmark_results.csv\n");
                 printf("[VolumeRenderer] controls: drag mouse = orbit, wheel/+/- = zoom, "
                        "1-4 = quality, [/] = TF shift, M = DVR/iso mode, ;/' = iso threshold, "
-                       "C = clip plane, </> = clip offset, ESC = quit\n");
+                       "C = clip plane, </> = clip offset, K = skip mode, B = brick overlay, ESC = quit\n");
             } else {
                 gStepIndex = gBenchIndex;
                 gBenchFrameCount = 0;
@@ -707,6 +890,9 @@ static void keyboard(unsigned char key, int, int)
     case 'k': case 'K':
         gSkipMode = (gSkipMode + 1) % 3;
         printf("[skip] empty-space-skip technique = %s\n", skipModeName(gSkipMode)); break;
+    case 'b': case 'B':
+        gShowBrickOverlay = !gShowBrickOverlay;
+        printf("[overlay] instanced brick-grid overlay = %s\n", gShowBrickOverlay ? "on" : "off"); break;
     }
 }
 
@@ -751,6 +937,7 @@ int main(int argc, char** argv)
             gSnapshotModeOverride = (mode == "iso") ? 1 : 0;
         }
         else if (arg == "--snapshot-clip") gSnapshotClipOverride = true;
+        else if (arg == "--snapshot-bricks") gSnapshotBricksOverride = true;
         else if (arg.rfind("--skip-mode=", 0) == 0) {
             std::string mode = arg.substr(12);
             gSkipMode = (mode == "none") ? 0 : (mode == "sphere") ? 1 : (mode == "grid" || mode == "minmax") ? 2 : gSkipMode;
@@ -773,6 +960,7 @@ int main(int argc, char** argv)
         fprintf(stderr, "glewInit failed: %s\n", glewGetErrorString(err));
         return 1;
     }
+    loadGL43Functions(); // glDispatchCompute/glMemoryBarrier -- see the shim's own comment above
 
     init();
 

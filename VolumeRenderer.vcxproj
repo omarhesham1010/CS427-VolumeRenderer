@@ -84,6 +84,9 @@
   <ItemGroup>
     <None Include="fshader.glsl" />
     <None Include="vshader.glsl" />
+    <None Include="minmax.comp" />
+    <None Include="brickvshader.glsl" />
+    <None Include="brickfshader.glsl" />
     <None Include="README.md" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
@@ -95,7 +98,7 @@
          rebuilding silently keeps running the OLD shader copy already sitting
          in the output folder from a previous build. Bit us once; copy on
          every build so it can't happen again. -->
-    <Copy SourceFiles="fshader.glsl;vshader.glsl" DestinationFolder="$(OutDir)" SkipUnchangedFiles="false" />
+    <Copy SourceFiles="fshader.glsl;vshader.glsl;minmax.comp;brickvshader.glsl;brickfshader.glsl" DestinationFolder="$(OutDir)" SkipUnchangedFiles="false" />
   </Target>
   <Target Name="CopyDataset" AfterTargets="Build">
     <!-- loadRealVolume() reads this RELATIVE to the .exe's own working

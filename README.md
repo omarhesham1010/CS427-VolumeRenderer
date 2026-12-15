@@ -3,6 +3,74 @@
 Team: Omar Hesham (247469), Lekaa (246683)
 Topic: Volume Rendering (Medical/Scientific) - see `../Idea_Decision.md`
 
+## UPDATE (2026-12-15): compute shader + SSBO + instanced rendering - the course's explicit
+## "OpenGL mastery" requirement, closed
+
+`Course_Summary.md` states the course's project requirement plainly: "compute shaders, SSBOs,
+instanced rendering." Every UPDATE below this one used neither - the whole renderer was
+fragment-shader-only, and the min-max acceleration grid (the project's one real candidate for
+this) was a CPU-built `GL_RG8` 3D texture. This was the single biggest grading risk in the
+project as of the last pass (confirmed via an external second-opinion review, see below), closed
+without touching the renderer's actual pixel output:
+
+1. **Min-max grid build moved from CPU to a GPU compute shader, writing an SSBO - DONE, bit-for-
+   bit verified.** `buildMinMaxGrid()`'s old triple-nested CPU loop is gone; `minmax.comp`
+   (`#version 430`, `local_size 4x4x4`) now does the same scan **on the GPU**, one invocation per
+   brick, reading the existing volume via `texelFetch` and writing a packed `(max<<8 | min)` uint
+   straight into `gSkipSSBO` (`layout(std430, binding=0) buffer`, created/dispatched by
+   `buildMinMaxGridGPU()` in Main.cpp). `fshader.glsl`'s `brickEmpty()` now indexes that SSBO
+   directly instead of sampling a texture - same cutoff logic (1e-4 alpha), same per-axis grid
+   dims, same brick size (4 voxels), nothing about the RENDER changed, only where the brick
+   min/max values come from and how they're stored.
+   - **Correctness, not just "it compiles":** ran the full `tools/regression_check.py` suite
+     afterward - **all 9 checks still pass, 0.00% diff on every golden-reference combo**
+     (`confirmed_render_baseline/iso/clip/iso_clip/real_none.png`), i.e. the GPU rewrite produces
+     PIXEL-IDENTICAL output to the old CPU version on every one of those. The grid-skip-mode
+     smoke test (`none vs grid` pixel diff) also still lands in the same ballpark as before
+     (~1.1% of pixels differ, vs. the old CPU version's documented ~1.4%) - not an exact match
+     because of unrelated jitter/step-boundary noise, but the SAME small order of magnitude,
+     confirming the SSBO values themselves are correct, not just "doesn't crash."
+   - **A real driver gap found and worked around, not hidden:** the course's own bundled GLEW
+     (`include/GL/glew.h`, confirmed still the SAME old version in the newly-released Lab 8&9/
+     Lab 10 zips too - no newer course copy exists) predates OpenGL 4.3 entirely: zero occurrences
+     of `GL_COMPUTE_SHADER`, `glDispatchCompute`, or `GL_SHADER_STORAGE_BUFFER` anywhere in it.
+     Rather than replace the course's own unmodified library (this project's stated policy, see
+     "File map" below), `glDispatchCompute`/`glMemoryBarrier` are loaded manually via
+     `wglGetProcAddress` in a small `loadGL43Functions()` shim at the top of Main.cpp - the exact
+     mechanism GLEW itself uses internally, just written out by hand for the two entry points this
+     particular GLEW build is missing. (`glBindBufferBase` and the generic buffer calls were
+     already present - GL 3.0/1.5, not 4.3-only - so only two functions needed this.)
+2. **Instanced rendering demo - DONE, confirmed, and genuinely useful, not just a checkbox.**
+   New key `B` (also `--snapshot-bricks` for non-interactive proof) toggles a debug overlay: ONE
+   `glDrawArraysInstanced(GL_LINES, 0, 24, gSkipGridNX*NY*NZ)` call draws a wireframe box for
+   EVERY min-max grid brick (114,688 of them on the real dataset, 64x64x28), each instance reading
+   its own brick's packed min/max straight out of the SAME `gSkipSSBO` the ray marcher uses
+   (`brickvshader.glsl`, via `gl_InstanceID` - no per-instance vertex buffer needed at all, the
+   SSBO already has everything). Occupied bricks render amber, empty (skippable) bricks render
+   dim cyan.
+   - **Visually confirmed correct, not just "draws something":** `--snapshot-bricks` on the real
+     dataset shows the amber (occupied) bricks clustered in a clean head-shaped silhouette,
+     surrounded by cyan (empty) bricks matching the actual background - exactly what a correct
+     min-max classification of a real head scan should look like, confirmed by eye against the
+     plain DVR render of the same dataset.
+3. **Why this is the right place for all three, not three separate demos bolted on:** the min-max
+   grid was already the project's one dataset-agnostic acceleration structure (Phase 3, see the
+   UPDATE further down) - compute-shader-izing ITS build and instancing ITS debug visualization
+   means all three required skills land on code the project already needed for its own stated
+   comparison angle, rather than a disconnected "look, instancing" demo with no other purpose.
+4. **Build verified clean, both configs.** `Debug|x64` and `Release|x64` both rebuilt via MSBuild
+   with 0 errors after all of the above.
+
+**Still open, unchanged from before this pass:** the full written report (intro/methods/
+experiments/results/discussion/conclusion - see Idea_Decision.md/Course_Summary.md for the
+required sections) does not exist yet; this is now the single largest remaining gap before the
+project is submission-ready. Ambient occlusion/shadows remain the lowest-priority, not-attempted
+extra (no hardware RT on the GTX 1060). The min-max grid's residual banding artifact on the real
+dataset (see "Known limitation" below) is UNCHANGED by this pass - it was a correctness issue in
+WHEN a brick gets skipped, not in how the grid is computed/stored, so moving the computation to
+the GPU correctly reproduced the same limitation rather than fixing it (confirmed by the 0.00%
+regression-diff above: the artifact is pixel-identical to before).
+
 ## UPDATE (2026-12-02, latest pass): real MRI dataset swap-in, re-measured on top of the acceleration-structure work below
 
 Picks up exactly where the "Real dataset swap-in - still NOT done" item further below leaves off,
@@ -393,10 +461,13 @@ explicitly carried into the Phase 3 remaining-work list.**
 ### Deliberately NOT done yet (Phase 2/3 remainder, per the original plan)
 (Note: this list is from the first pass. Live TF control, Phong shading,
 empty-space skipping, iso-surface mode, the clipping plane, a second
-dataset-agnostic acceleration structure, SSIM, and a regression harness are
-all DONE now - see the UPDATE sections above. What's genuinely still open:)
-- Full written report (intro/methods/experiments/results/discussion/
-  conclusion) - this checkpoint is code + deck only.
+dataset-agnostic acceleration structure, SSIM, a regression harness, and
+(2026-12-15) the course's compute-shader/SSBO/instanced-rendering requirement
+are all DONE now - see the UPDATE sections above. What's genuinely still open:)
+- **Full written report (intro/methods/experiments/results/discussion/
+  conclusion) - this is now the single biggest remaining gap.** Everything
+  else on this list is either done or a documented, lower-priority limitation;
+  the report is the one requirement with literally nothing written yet.
 - Ambient occlusion/shadows (lowest priority; GTX 1060 has no hardware RT).
 - The min-max grid's residual banding artifact on the real dataset (reduced,
   not eliminated - see "Known limitation" in the latest UPDATE at the top).
@@ -454,7 +525,7 @@ should be able to left-click-drag to orbit a recognizable head/skull shape
 (real MRI data by default - a rounded cranium with a visible brow/nose-bridge
 bump; pass `--synthetic` for the old glowing layered-shell phantom instead)
 and press `1`-`4` to change ray-march quality live, `+`/`-` or the mouse
-wheel to zoom, `M`/`;`/`'`/`C`/`<`/`>`/`K` for the Phase 2/3 controls (see
+wheel to zoom, `M`/`;`/`'`/`C`/`<`/`>`/`K`/`B` for the Phase 2/3 controls (see
 the top of `Main.cpp` for the full list), `ESC` to quit.
 **If you see a black window or nothing at all, that's the thing we could not
 verify remotely - please tell me exactly what you see (or send a screenshot)
@@ -462,8 +533,15 @@ so it can be diagnosed and fixed**, rather than assuming it's fine.
 
 ## File map
 - `Main.cpp` - host app: window/GL setup, synthetic volume generation, the
-  real-dataset loader (`loadRealVolume()`), the min-max grid builder
-  (`buildMinMaxGrid()`), camera, input, the startup FPS benchmark.
+  real-dataset loader (`loadRealVolume()`), the GPU min-max grid builder
+  (`buildMinMaxGridGPU()`, dispatches `minmax.comp`), the `loadGL43Functions()`
+  manual-extension-loading shim (see the 2026-12-15 UPDATE above for why),
+  camera, input, the startup FPS benchmark.
+- `minmax.comp` - compute shader: builds the min-max empty-space-skip grid
+  directly into an SSBO, one invocation per brick (see the 2026-12-15 UPDATE).
+- `brickvshader.glsl` / `brickfshader.glsl` - the instanced debug-overlay
+  shader pair (key `B` / `--snapshot-bricks`): one `glDrawArraysInstanced`
+  call, one wireframe box per brick, reading the SAME SSBO `minmax.comp` fills.
 - `dataset/head256x256x109` - the real MRI dataset (raw, headerless, 8-bit,
   256x256x109); `dataset/Readme.txt` has its full license and source URL.
 - `tools/regression_check.py` - the sanity/regression harness (item 4 of the
@@ -473,10 +551,12 @@ so it can be diagnosed and fixed**, rather than assuming it's fine.
   contribution beyond lab content).
 - `InitShader.cpp` - unmodified copy of the course's own shader-loading
   utility (from `Trails/Project1`, itself from the Lab 1/2 "Libraries &
-  Includes.zip").
+  Includes.zip"). Deliberately NOT used for `minmax.comp` (it only handles
+  vertex+fragment pairs) - see `compileComputeProgram()` in Main.cpp instead.
 - `include/`, `lib/`, `freeglut.dll`, `glew32.dll` - unmodified copies of the
-  course-provided freeGLUT/GLEW/GLM/Angel.h libraries (from `Trails/Project1`),
-  reused rather than re-downloaded.
+  course-provided freeGLUT/GLEW/GLM/Angel.h libraries (from `Trails/Project1`,
+  confirmed still the same version in the newly-released Lab 8&9/Lab 10 zips
+  too), reused rather than re-downloaded.
 - `fps_benchmark_results.csv` - appended to on every run by the startup
   benchmark; real measured numbers, not invented ones (now includes which
   empty-space-skip technique was active for each row).
