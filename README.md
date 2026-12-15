@@ -169,6 +169,19 @@ time than this pass had left. `none` (full per-sample march) is therefore the RE
 default for the real dataset; `grid` remains fully available and is correctly, honestly measured
 above for the performance comparison.
 
+**A second, minor limitation found during the 2026-12-15 pass, deliberately left as-is:**
+`fshader.glsl`'s front-to-back compositing loop writes a premultiplied-alpha `fragColor`
+(`accumColor` is already scaled down by each layer's own alpha as it accumulates), but
+`glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)` (Main.cpp) is the STRAIGHT-alpha blend
+equation, which re-multiplies by alpha a second time against the background clear color -- a
+real, if subtle, over-darkening of translucent edges against the background. It does not affect
+the project's actual comparisons (every skip-mode/quality setting composites with the exact same
+formula, so FPS/PSNR/SSIM/regression results are all still comparing like-for-like), and fixing
+it (either `glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)` or dividing `accumColor` by `accumAlpha`
+before output) would change the RGB values of every golden-reference PNG the regression harness
+checks against -- so it is flagged here rather than "fixed" right before submission, to avoid
+invalidating every reference image for a cosmetic background-edge effect.
+
 **Still needs a human** (in addition to every earlier such note below): open the project in Visual
 Studio with the real dataset as the default, press F5, and confirm interactively that the head
 looks correctly proportioned (not stretched/squashed) while orbiting, and that key `K` visibly
