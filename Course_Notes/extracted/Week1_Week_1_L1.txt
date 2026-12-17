@@ -1,0 +1,154 @@
+--- slide 1
+CS427 – 3D VisualizationWeek 1 – Lecture 1
+Fall 2026
+1
+
+
+Assoc. Prof. Mohamed Nagy Saad
+Faculty of Computer Science 
+October University for Modern Sciences and Arts
+(MSA University)
+
+--- slide 2
+2
+CS427 – 3D Visualization
+Prof. Mohamed Nagy Saad
+Associate Professor
+mnagy@msa.edu.eg
+ | 
+
+
+
+
+
+
+
+
+
+
+
+ | 
+Eng. Mohanad Ahmed
+maabdelfattah@msa.edu.eg 
+Office: K010
+
+Instructor:
+NOTES: 
+--- slide 3
+From Geometric Computing
+to Real-World Application
+Course Aims & Learning Outcomes
+Core Aims: Master 3D visualization, modeling techniques, and geometric computing for games and tools.
+Knowledge: Compare camera synthesis (A1), render complex models (A2), create animation behaviors (A3).
+Skills: Develop and import 3D models (B1), view geometric models (B2).
+Professional Application: Implement lighting, shading, and collision detection.
+Geometric Computing
+Real-World Application
+--- slide 4
+Assessment
+Resources
+Introduction To
+Computer Graphics
+Version  J. 4
+63%
+Practical Focus
+Note: Midterm Exam: O (Placeholder)
+Textbook: Introduction to Computer Graphics David J. Eck, Version 1.4 (2023)
+Creative Commons (CC BY-NC-SA)
+https://math.hws.edu/eck/cs424/downloads/graphicsbook-linked.pdf
+--- slide 5
+The Semester Roadmap
+Weeks 1—3
+Weeks 4—7
+Weeks
+8—10
+Weeks 11-15
+13
+3D Transformations
+Reflection
+	Projection Techniques
+Vertex Buffers
+Midterm Exams
+Project Phase 1 	(Week 4)
+Camera Models
+Lighting & Shading
+Project Phase 2
+(Week 8 & 9)
+10
+Illumination
+Texture Mapping
+Final Project
+(Week 13)
+--- slide 6
+What You Will Build
+From Theory to Implementation
+Fluid
+Approximation
+Terrain LOD
+PBR Shader
+Ray	Tracer
+Projects require OpenGL mastery: Compute Shaders, SSB0s, Instanced Rendering,
+W NotebaokLM
+NOTES: Terrain  level of detail (LOD) مستوى تفاصيل التضاريس Physically based rendering (PBR) Shader مُظلِّل قائم على الفيزياء Ray Tracer متتبع الأشعة
+--- slide 7
+7
+NOTES: volume rendering (medical visualization) تصيير الحجم (التصوير الطبي المرئي) seisemic data بيانات زلزالية fluid density visualization تصور كثافة المائع
+Computational fluid dynamics (CFD) simulation محاكاة ديناميكا الموائع الحسابية
+--- slide 8
+8
+NOTES:  real-time optimally adapting mesh (ROAM) chunked مجزأ  Geographic Information System (GIS) viewers عارضات نظم المعلومات الجغرافية 
+culling techniques تقنيات الانتقاء والاستبعاد first-person shooter (FPS) games ألعاب التصويب من منظور الشخص الأول digital elevation models (DEM)
+--- slide 9
+9
+NOTES: particle systems and Fluid Approximation أنظمة الجسيمات وتقريب الموائع point sprites/instancing نقاط متحركة/إنشاء النسخ smoothed particle hydrodynamics (SPH)
+Shader Storage Buffer Object (SSBO) كائن مخزن بيانات التظليل unmanned aerial vehicle (UAV) طائرة بدون طيار vortex/swirl دوامة 
+--- slide 10
+10
+NOTES: BRDF (bidirectional reflectance distribution function)  دالة توزيع الانعكاس ثنائي الاتجاه High Dynamic Range (HDR) rendering عرض النطاق الديناميكي العالي
+OpenGL Shading Language (GLSL) fragment shader مُظلِّل الأجزاء في لغة تظليل
+--- slide 11
+11
+NOTES: Accumulation تراكم convergance تقارب bounding volume hierarchy (BVH) visualization تصور هرمية أحجام الاحتواء Single Point Positioning (SPP) refraction انكسار
+The Cornell box is a test scene designed to evaluate the accuracy of rendering software by comparing a rendered image with a photograph of a real-world model under the same lighting conditions. It has become a commonly used 3D test model in computer graphics research.
+--- slide 12
+12
+NOTES: Skeletal animation التحريك الهيكلي inverse kinematics الحركية العكسية NPCs (Non-Player Characters)
+--- slide 13
+13
+NOTES: deferred shading التظليل المؤجل lit scene مشهد مُضاء 
+--- slide 14
+14
+NOTES: voxel cone tracing تتبع المخروط عبر الفوكسلات light propagation volumes أحجام انتشار الضوء rasterize scene تحويل المشهد إلى صيغة نقطية Maximum intensity projection (MIP)
+--- slide 15
+15
+NOTES: procedural city generation توليد المدن الإجرائي fractal terrain تضاريس كسيرية urban furniture أثاث حضري 
+--- slide 16
+16
+NOTES: Stereoscopic camera كاميرا مجسمة low-latency update تحديث منخفض زمن الانتقال view frustums عرض المخاريط barrel – pincushion برميل - وسادة دبابيس 
+warped image صورة مشوّهة anaglyph صورة مجسمة head-mounted display (HMD) 
+--- slide 17
+17
+Introduction to the course
+ Evaluation of article reading and project
+Report (5 marks)
+Article reading (min. 5 papers)
+ — Submit a survey of the articles you read and the list of the articles
+Project
+ — Submit an article including introduction, methods, experiments, results, and conclusions
+ — Submit the project code (OpenGL), the readme document, and some testing samples for validation 
+Presentation (5 marks)
+
+--- slide 18
+Research & Evaluation
+Project Standards
+Reports must follow academic structure: Intro, Methods, Experiments, Results, Discussion, Conclusion.
+Code Deliverables: OpenGL 	Source, Readme, Testing 	Samples.
+Key Resources Authorized Sources
+Journals:
+ScienceDirect
+MDPI Buildings
+Image and Vision Computing.
+Conferences:
+Web3D
+ACM Multimedia
+3DV (Intl Conf on 3D Vision).

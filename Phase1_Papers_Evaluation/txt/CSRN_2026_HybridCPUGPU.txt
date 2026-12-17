@@ -1,0 +1,1248 @@
+A Hybrid CPU-GPU Approach for Memory-Efficient 
+Volume Rendering of Medical Image Data  
+Wei-Ming Yang 
+Dublin City University 
+School of Electronic Engineering 
+Glasnevin, Dublin 9 
+ D09 V209, Dublin, Ireland 
+wei-ming.yang2@mail.dcu.ie
+Robert Sadleir 
+Dublin City University 
+School of Electronic Engineering 
+Glasnevin, Dublin 9 
+ D09 V209, Dublin, Ireland 
+robert.sadleir@dcu.ie
+ 
+ABSTRACT 
+Volume rendering based on 3D texture mapping is widely used in CT/MRI medical imaging, but constrained by 
+GPU memory bottlenecks. While greedy packing strategies, which pack sub-textures into the first available empty 
+space to minimise gaps, are effective in 2D texture mapping, adapting them to native 3D texture mapping intro-
+duces memory inflation due to the hardware constraint requiring uniform texture dimensions. This paper presents 
+a CPU-GPU hybrid pipeline that mitigates this issue through a novel post-packing optimisation to minimise 
+memory waste, with CPU pre-processing and GPU rendering. Experimental results demonstrate an average 30.9% 
+reduction in memory usage compared to the default 3D texture mapping baseline, achieving memory-efficient 
+rendering without compromising visual quality. 
+Keywords 
+Volume rendering, 3D texture mapping, medical imaging, graphics memory optimisation.  
+1. INTRODUCTION 
+Volume rendering is a powerful technique for visual-
+ising scalar fields, commonly applied in medical im-
+aging modalities such as Computed Tomography (CT) 
+and Magnetic Resonance Imaging (MRI). Among the 
+various approaches, 3D texture mapping [Cab94] has 
+become a standard technique for hardware-accelerated 
+visualisation. However, despite the processing power 
+of modern GPUs, memory capacity remains a major 
+bottleneck. As dataset resolutions increase, large vol-
+umes often exceed the graphics memory limit, leading 
+to rendering failures. 
+To address these memory limits, prior research has ap-
+plied techniques such as empty-space skipping along 
+with opacity thresholding [Kru03, Li03b] and geome-
+try partitioning [Bet05] to discard voxels that don't 
+contribute to the final rendering. The efficiency of 
+these methods depends on how the remaining textures 
+are packed. Notably, Li and Kaufman [Li03a] demon-
+strated a greedy strategy for 3D partitioning and 2D 
+packing. However, due to hardware limitations at the 
+time, they relied on 2D texture mapping, utili sing 
+multi-texturing to bind two textures at once in order to 
+simulate trilinear interpolation. 
+In this work, we extend this greedy approach by lev-
+eraging modern hardware capabilities to implement 
+the 3D texture mapping on a CPU-GPU hybrid pipe-
+line. Offloading interpolation and rendering tasks to 
+the GPU makes it a more streamlined process; how-
+ever, we discovered that directly applying the original 
+greedy packing to 3D textures introduces a new issue: 
+an increased memory requirement. This occurs be-
+cause 3D texture objects require strict size alignment. 
+We solved this by proposing a post-packing optimisa-
+tion. This mechanism analyses the initial greedy pack-
+ing layout and reorganises the partitioned textures into 
+uniform size, where the slices are then stacked and up-
+loaded to a 3D texture object for rendering. While this 
+optimised approach performs well on dense datasets, 
+we observed a noticeable memory performance degra-
+dation when applied to sparse datasets. To address 
+this, a regular 2D packing approach was introduced, 
+which safeguards memory performance by detecting 
+potential memory overhead at an early stage and de-
+ciding whether to bypass the greedy packing pipeline, 
+apply regular 2D packing instead, and directly send 
+the packed data to the GPU for regular 3D texture 
+mapping, thereby reducing processing time. 
+2. PRIOR WORK ANALYSIS 
+Adopting acceleration techniques is not limited to 
+GPU-based only; Yang and Gu proposed a CPU-GPU 
+Permission to make digital or hard copies of all or part of this 
+work for personal or classroom use is granted without fee pro-
+vided that copies are not made or distributed for profit or com-
+mercial advantage and that copies bear this notice and the full 
+citation on the first page. To copy otherwise, or republish, to post 
+on servers or to redistribute to lists, requires prior specific per-
+mission and/or a fee. 
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+23
+http://www.doi.org/10.24132/CSRN.2026-D53
+WSCG 2026, CSRN Vol. 3601
+hybrid approach in [Yan05]. The main objective is to 
+minimise the CPU-side workload for pre-classifica-
+tion and pre-processing. The ray-casting-based vol-
+ume rendering is moved to the GPU. We adopted this 
+concept by balancing the workload, where serial pre-
+processing is done in the CPU, and the subsequent ren-
+dering is handled in the GPU. 
+In volume rendering, both the shear-warp rendering 
+method and 3D texture mapping approaches aim to ac-
+celerate the rendering of volumetric data. The shear-
+warp method, as detailed by [Lac94, Lee22], is an ob-
+ject-order algorithm that decomposes the viewing  
+transformation into three simpler steps: a 3D shear of 
+the volume data, a projection of the sheared volume 
+into a distorted intermediate image, and a final 2D 
+warp to produce the correct view. This factorisation 
+cleverly aligns voxel scanlines with pixel scanlines, 
+enabling efficient processing and the use of coher-
+ence-based optimisations. Conversely, 3D texture 
+mapping treats the volume dataset as a 3D texture that 
+is sampled by view-aligned proxy geometry.  
+To improve rendering performance and reduce alias-
+ing, a standard mipmapping strategy is applied to the 
+final retained textures. This creates a discrete Level of 
+Detail (LOD) system using pre-computed, down-sam-
+pled versions of the texture atlas [LaM99]. During ren-
+dering, the hardware automatically selects the appro-
+priate resolution level based on the object's distance 
+from the camera to reduce computation time and min-
+imise aliasing. While this increases memory usage 
+slightly due to storing lower-resolution textures, the 
+trade-off is justified by the improvement in overall 
+rendering speed and visual stability. 
+Aiming for higher memory efficiency, texture-based 
+methods evolved to partition volumes into smaller 
+sub-volumes or "bricks" [Wei04]. For sparse datasets, 
+Kähler et al. [Kah03] extended this by using Adaptive 
+Mesh Refinement (AMR) hierarchies to cluster rele-
+vant data into tight, axis-aligned bounding boxes, 
+which are then compacted into a single volume using 
+a 3D packing algorithm.  
+While these earlier bricking techniques relied on geo-
+metric packing constraints, alternative modern ap-
+proaches have introduced advanced hierarchical struc-
+tures to bypass empty space and stream data. Crassin 
+et al. introduced GigaVoxels [Cra09], which relies on 
+an adaptive !!- tree (typically an octree) to manage a 
+"brick pool" stored in texture atlases. By employing a 
+ray-guided streaming approach that dynamically loads 
+only the visible bricks needed for the current screen 
+resolution into GPU memory, GigaVoxels achieves > 
+99% active VRAM reductions.  
+For time-varying and highly sparse topologies, 
+Museth introduced VDB [Mus13], a hierarchical data 
+structure sharing characteristics with B+ trees, featur-
+ing large branching factors to compactly encode dy-
+namic sparse volumes. Building on this, Hoetzlein de-
+veloped GVDB [Hoe16], extending the VDB topology 
+with a memory pooling design tailored for GPU com-
+pute and ray tracing. Complementing these software-
+driven approaches, Morrical et al. [Mor20] utilised 
+NVIDIA’s RTX cores to accelerate spatial searches 
+via hardware-based ray tracing. They employ a 
+Bounding Volume Hierarchy (BVH)—a more flexible, 
+geometry-aligned alternative to standard octrees—op-
+timised for hardware traversal. While they navigate a 
+trade-off by swapping simple point queries for com-
+plex ray-primitive intersections to gain hardware 
+speed, they manage peak memory overhead via prim-
+itive splitting. An alternative to such hierarchical 
+structures is spatial hashing; Lefebvre and Hoppe 
+demonstrated Perfect Spatial Hashing [Lef06], which 
+losslessly packs sparse data into dense tables, bypass-
+ing geometric bin packing entirely. 
+Similarly to how these modern structures isolate im-
+portant data, Kauker et al. [Kau16] addressed sparsity 
+using a linked-list data structure that explicitly stores 
+only non-empty voxels, thereby eliminating memory 
+overhead for empty space. This structure supports ef-
+ficient sparse volume rendering by limiting traversal 
+to relevant data points. In a related manner, the pro-
+posed method begins by evaluating dataset sparsity to 
+identify non-empty voxels, subsequently applying a 
+2D greedy packing approach that addresses the legacy 
+constraints of 3D packing by packing their corre-
+sponding pixels into memory-optimised 2D slices. 
+To synthesise these methods and explicitly summarise 
+the hardware and memory limitations,	Table 1 pro-
+vides a direct comparative evaluation against our pro-
+posed approach, illustrating how these different vol-
+ume rendering techniques interact with hardware 
+memory constraints in vastly different ways. Tradi-
+tional Shear-Warp is fundamentally software-based, 
+requiring three separate volume copies corresponding 
+to the principal coordinate axes. This structure is ex-
+plicitly designed so that CPU-side processing can 
+seamlessly align memory access and leverage Single 
+Instruction, Multiple Data (SIMD) instructions for fast 
+parallel interpolation [Lee22]. However, while highly 
+optimised for CPU architectures, migrating this multi-
+copy requirement directly to the GPU is highly ineffi-
+cient and increases the memory requirement for 
+graphics hardware, prompting the need for GPU-based 
+approaches that eliminate this data duplication. 
+While methods like Kauker et al. [Kau16] achieve this 
+by explicitly storing only non-empty voxels, they in-
+troduce significant new bottlenecks; specifically, 
+pointer bloat  at higher dataset densities (e.g., 34.6%) 
+inflates the memory footprint by ~43% and degrades 
+performance to an unusable 1.9 fps.
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+24
+WSCG 2026, CSRN Vol. 3601
+Methods Representa-
+tive Paper 
+Method Memory Efficiency Real-Time Capability Sparse Data Handling 
+Shear-Warp 
+Methods 
+[Lee22] Software-based. Requires three separate 
+full-volume copies. 
+~11–25 fps purely on CPU uti-
+lising AVX2 SIMD parallel in-
+terpolation  
+No explicit spatial packing.  
+Empty-Space 
+Skipping (With-
+out Packing) 
+[Kau16] ~90% reduction at 0.5% occupancy. 
+~43% memory overhead as density in-
+creases to 34.6%. 
+~35.4 fps at 0.5% occupancy, 
+and  1.9 fps at 34.6% occu-
+pancy. 
+Uses per-pixel linked lists  
+Only process non-empty 
+voxels. 
+Bricking / 
+AMR-based 
+Approaches 
+[Kah03] ~95% overhead for padded 8! bricks. 
+Voxel duplication introduces localised 
+memory padding waste  
+4.5–28.6 fps. Frame rates vary 
+heavily based on dataset spar-
+sity.  
+Employs AMR hierarchies to 
+cluster data into tight bound-
+ing boxes. 
+Streaming-
+based Methods 
+[Cra09] >99% Active VRAM reduction. Giga-
+Voxels renders a 512 GB volume using 
+only 434 MB of GPU memory  
+20–90 fps on massive datasets 
+by restricting rendering to 
+screen-resolution needs. 
+Ray-guided streaming. Uses 
+adaptive -trees or octrees to 
+dynamically load only visible 
+bricks. 
+Table 1: Comparison on memory efficiency, real-time capability and sparse data handling across different methods   
+ 
+To avoid this pointer overhead, bricking and AMR ap-
+proaches globally cluster sparse data instead; how-
+ever, as noted by Beyer et al. [Bey15], they inherently 
+suffer from localised memory padding waste due to 
+"ghost voxel" duplication at brick boundaries: adding 
+a standard 1-voxel overlapping boundary to a small 8! 
+brick inflates its memory footprint by ~95% (expand-
+ing from 512 to 1000 voxels). While Perfect Spatial 
+Hashing [Lef06] completely bypasses these geometric 
+padding wastes, its perfect hash precomputation re-
+quires a static sparsity structure. Meanwhile, modern 
+Streaming and Hierarchical Methods (GigaVoxels 
+[Cra09], VDB [Mus13], GVDB [Hoe16]) offer unpar-
+alleled scalability and dynamic topology handling by 
+restricting the active GPU footprint, but achieving this 
+requires maintaining highly complex data manage-
+ment infrastructure for multi-level page tables and ad-
+dress translations during ray-marching. 
+Beyond architectural considerations, 2D rectangle 
+packing is an NP-Hard optimisation problem. While 
+exact solvers [Hua12] guarantee optimal bounds, their 
+massive computational cost makes them impractical 
+for real-time systems. Conversely, simple Shelf algo-
+rithms run extremely fast but waste significant surface 
+area whenever a rectangle's height does not match the 
+shelf ceiling [Jyl10]. To resolve this spatial ineffi-
+ciency, Jylänki [Jyl10] identified the Maximal Rectan-
+gles Best Short Side Fit (MAXRECTS-BSSF) algo-
+rithm as a top-tier variant for empty-space manage-
+ment. However, translating these theoretical 2D pack-
+ing algorithms into a practical 3D volume rendering 
+pipeline requires a specialised approach. 
+Our proposed Greedy-based approach bridges this gap 
+by applying fast 2D packing strategies directly to the 
+non-empty voxels. By compacting isolated non-empty 
+voxels into 2D texture slices, we explicitly bypass the 
+severe 3D texture padding waste of AMR structures 
+and the complex decoding overheads of out-of-core 
+streaming. 
+3. PROPOSED SOLUTION 
+We propose two approaches for 3D texture-based vol-
+ume rendering: a main greedy-based approach and an 
+alternative regular 2D packing approach. They both 
+apply the pre-processing from applying a configured 
+density threshold and seed map, and choosing which 
+strategy to adopt is defined during the sparse check 
+section (Fig. 1). 
+ 
+Figure 1: Flowchart for the hybrid greedy/regular 2D 
+packing approach. 
+Apply density 
+threshold 
+Seed map defines 
+important voxels 
+Sparse check 
+Greedy partitioning 
+2D greedy packing Regular 2D packing  
+Post-packing 
+Volume rendering  
+No: Greedy-based approach Yes: Regular 2D packing approach 
+if  sparsity>  
+defined threshold 
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+25
+WSCG 2026, CSRN Vol. 3601
+3.1 Greedy-based Approach 
+The greedy-based approach consists of greedy-parti-
+tioning and greedy-packing before sending the data to 
+the GPU for subsequent volume rendering. To accel-
+erate rendering via empty-space skipping, our method 
+partitions the volume by adapting the box-growing al-
+gorithm and 2D greedy-packing proposed by [Li03a]. 
+While their approach partitions voxels based on both 
+density and gradient magnitude, the approach intro-
+duced in this paper applies only to the alpha value as 
+density magnitude from the original dataset to create a 
+more streamlined process.  
+3.1.1 Seed Map  
+The algorithm begins by creating a binary "seed map" 
+of the volume. A voxel is marked as a seed if its alpha 
+value is above a user-defined density threshold, indi-
+cating it is part of a non-empty region, or the set of 
+"important voxels". Voxels below this threshold are 
+considered empty regions and labelled as "unim-
+portant voxels". As illustrated in Fig. 2, these seeds are 
+further sent to the Sparse check stage for evaluation to 
+decide which rendering approach to adopt. 
+ 
+Figure 2: Separating seed voxels by density threshold. 
+3.1.2 Sparse Check 
+A fast-pass sparse-check algorithm is derived from the 
+seed map. The seed map has each voxel labelled as ei-
+ther an empty or a non-empty region. They are now sep-
+arated as foreground and background, background 
+voxels introduced sparsity (Fig. 3 (a)), and they are then 
+compared to the user-defined sparsity threshold (Fig. 3 
+(b) ). This result serves as the starting point: if the cur-
+rent dataset sparsity is less than the user-defined spar-
+sity threshold, the greedy-based approach is selected; 
+otherwise, regular 2D packing is utilised. 
+ 
+(a) 
+ 
+(b) 
+Figure 3: User configurable settings (a) dataset spar-
+sity (b) sparsity threshold. 
+3.1.3 Greedy Partitioning 
+The core of the algorithm iterates through each seed 
+voxel in the map. For each unassigned seed, a new 
+1x1x1 box is initialised. This box is then expanded us-
+ing a greedy partitioning algorithm by evaluating the 
+profit of extending the box by one unit in six scenarios 
+along the 3 axes, x: left, right, y: up, down and z: for-
+ward, backward (Fig. 4). The most profitable direction 
+is chosen for expansion. In our context, "profit" is de-
+fined by the number of new seed voxels that would be 
+encompassed by the expansion versus the number of 
+empty voxels. The process continues until no further 
+expansion yields a positive profit. Once a seed voxel 
+is included within a box, it is marked as "taken" and 
+removed from the seed map to ensure that subsequent 
+boxes do not overlap (Fig. 2). This process results in a 
+set of variably-sized bounding boxes that tightly en-
+capsulate the significant regions of the volume, as 
+shown in Fig. 5. This collection of boxes forms the ba-
+sis for the subsequent texture packing and rendering 
+stages. 
+ 
+Figure 4: Box expansion along the x, y, z axes. 
+  
+(a)                                 (b)  
+Figure 5: The green boxes represent the non-uniform 
+boxes generated to enclose the dataset by applying dif-
+ferent density thresholds: (a) 0.05 and (b) 0.5. 
+3.1.4 2D Greedy Packing 
+To efficiently compact the partitioned bounding boxes 
+into a memory-optimised texture atlas, our implemen-
+tation adopts a 2D slice-based approach over direct 3D 
+packing. The process operates on a per-slice basis: for 
+each 2D slice of the volume, intersections with the 3D 
+density boxes produce a list of 2D rectangles contain-
+ing the relevant texture data. These rectangles are then 
+packed into a compact 2D texture. Finally, all the in-
+dividually packed slices are stacked to form the final 
+3D texture object for rendering on the GPU. 
+The 2D packing is handled by a recursive greedy al-
+gorithm. It begins by sorting all rectangles for a given 
+slice in descending order of area, placing the largest 
+one first to define the initial packed area. Each subse-
+quent rectangle is then placed into one of the remain-
+ing empty regions. To find the best fit, the algorithm 
+recursively evaluates four placement scenarios for 
+each adjacent gap to the current packed area (green dot 
+regions in Fig. 6): (a) place right, (b) place top, (c) 
+place right-transposed, and (d) place top-transposed. 
+The chosen placement is the one that minimises the 
+growth of the slice's total bounding area. Finally, the 
+coordinates and orientation of each packed rectangle 
+   Important voxel (taken) 
+   Unimportant voxel 
+ 
+Sparsity Threshold 75% 
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+26
+WSCG 2026, CSRN Vol. 3601
+are stored in a lookup table for the renderer to sample 
+from the resulting texture atlas. 
+ 
+Figure 6: Placement evaluations: (a) right (b) top (c) 
+right-transposed (d) top-transposed. 
+Fig. 7(a) demonstrates the visual result of this process 
+on a single slice, where multiple disparate rectangles are 
+tightly packed. And in Fig. 7(b) provides the corre-
+sponding metrics, demonstrating that the original slice 
+(128x128) is condensed into a new, smaller dimension 
+(54x196). 
+ 
+        (a)                               (b) 
+Figure 7: Greedy-based packed slice (a) slice illustra-
+tion (b) slice information. 
+3.2 Regular 2D Packing 
+Following the sparse check outlined in Section 3.1.2, 
+this stage takes the labelled non-empty region only 
+and maps it onto a slice, where each slice is associated 
+with a look-up table. All processed 2D slices are then 
+stacked into a 3D texture, with corresponding lookup 
+tables stored in a 2D array texture.  They are then sent 
+to the GPU for subsequent 3D texture-based volume 
+rendering, which will be discussed in Section 5. A 
+packed 2D slice of regular 2D packing is shown in Fig. 
+8. This corresponds to the greedy-based packed slice 
+(see Fig. 16) at the same density threshold of 0.5.  
+ 
+   (a)             (b) 
+Figure 8: Regular 2D packing visualisation: (a) the orig-
+inal slice data, and (b) the relative patch dimensions. 
+4. Post-packing Optimisation 
+While the 2D greedy packing algorithm is effective at 
+compacting individual slices, its local optimisation 
+leads to a global issue: it typically produces a mix of 
+tall (height > width) and wide (width > height) slices. 
+Since the dimensions of a 3D texture are determined 
+by the maximum width and height across all slices, 
+this mixture requires significant padding, leading to 
+wasted memory. Our post-packing optimisation ad-
+dresses this issue by standardising slice orientations. 
+The algorithm analyses the set of packed slices, deter-
+mines the majority orientation (either tall or wide), and 
+rotates the minority group by 90 degrees to match it. 
+This rotation step is followed by a repacking process 
+applied only to the affected slices, which reduces the 
+required padding, shortens post-processing time, and 
+produces a more memory-efficient final 3D texture. 
+The algorithm first pre-classifies each slice as square-
+like or imbalanced based on a user-defined aspect ratio 
+threshold, denoted as ratio. It then evaluates two lay-
+out strategies—forcing all imbalanced slices to be tall 
+or wide—and selects the one with the smallest overall 
+texture area. 
+INPUT: Set of dataset slices S, aspect ratio threshold ratio 
+OUTPUT: Optimised 2D texture dimensions (W, H) 
+ 
+1. Pre-classification 
+FOR each slice s in S: 
+  IF   max(width!/height!,height!/width!)> ratio: 
+        LABEL s as "imbalanced" 
+IF   height!>	width!	+,-.+	s	as	"tall	slice"	 
+ELSE  +,-.+	s	as	"wide	slice" 
+  ELSE: 
+        LABEL s as “square-like slice" 
+  END IF 
+END FOR 
+2. Calculate Potential Strategy Costs 
+  (1) Strategy A (Uniformly Vertical):  
+Width"=max	(widths of square-like,	widths of tall ,	 
+							heights of wide slices) 
+Height"=max	(heights of square-like,	heights	of	tall, 
+								widths of wide slices) 
+Area"=Width"×Height" 
+  (2) Strategy B (Uniformly Horizontal):  
+Width#=max	(widths of square-like,	widths of wide, 
+ 			heights of tall slices) 
+Height#=max	(heights of square-like,	heights of wide,	 
+    widths of tall slices) 
+Area#=Width#×Height# 
+3. Select and Apply Optimal Rotation 
+IF  Area"<Area#		@A.B 
+    Strategy A: Final dimensions ←(Width",Height") 
+    FOR each s in "wide slices": RotateAndRepack(s) 
+ELSE: 
+    Strategy B: Final dimensions ←(Width#,Height#) 
+    FOR each s in "tall slices" : RotateAndRepack(s) 
+END IF 
+The result is a significant reduction in memory over-
+head. Fig. 9 illustrates how conflicting slice orienta-
+tions from greedy packing waste space, while Fig. 10 
+shows the effect of post-packing optimisation: rotating 
+Slice 123: 35 rectangles 
+Packed Slice dimensions: 54x196 
+Final Volume per Slice dimension: 54x200 
+(a) 
+(b) 
+(c) 
+(d) 
+511x317 
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+27
+WSCG 2026, CSRN Vol. 3601
+slices to a consistent orientation minimises the final 
+texture dimensions and reduces GPU memory usage. 
+ Figure 9: Packed slice from the Fig. 7 dataset (differ-
+ent threshold) before post-packing optimisation.  
+ 
+Figure 10: Same slice as Fig. 9 with post-packing op-
+timisation applied. 
+5. VOLUME RENDERING 
+This final stage of the rendering pipeline takes the re-
+tained texture, applying mipmapping [LaM99] to im-
+prove rendering performance, and displays the result-
+ing volume. It represents the culmination of the parti-
+tioning, packing, and post-packing pipeline.  
+Mipmaps are pre-computed, down-sampled versions 
+of the main texture at sequentially lower resolutions 
+(Fig. 11). When the volume is viewed from a distance, 
+the GPU samples from a smaller, more appropriate 
+mipmap level instead of the full-resolution texture. 
+This reduces aliasing artefacts, resulting in a smoother 
+visual result and improved rendering speed 
+     
+Figure 11: An illustration of mipmap levels, from the 
+full-resolution texture (L0) to lower-resolution ver-
+sions (L1, L2, L3). 
+With all pre-processing and optimisations complete, 
+the final 3D texture atlas and its associated lookup ta-
+bles are uploaded to the GPU. The volume is then ren-
+dered slice-by-slice. For each slice, a proxy polygon is 
+drawn, and a fragment shader uses the lookup tables 
+to sample the correct texels from the packed texture. 
+The rendering outputs that are obtained by combining 
+the efficiencies gained from empty-space skipping, re-
+duced texture size, and mipmapping are illustrated in 
+Fig. 12. To ensure a consistent and fair evaluation of 
+memory performance, mipmapping was enabled for 
+both the baseline approach and our proposed methods 
+throughout all experiments. 
+   
+           (a)                          (b)                             (c) 
+Figure 12: Final rendering result of (a) Head CT, (b) 
+Oral tumour CT, and (c) Chest CT. 
+6. EXPERIMENTAL RESULT 
+The software stack utilised in the development of our 
+CPU-GPU hybrid pipeline adopted the WebGL 2.0 
+graphics API, which natively supported the OpenGL 
+ES 3.0 specification for hardware acceleration within 
+the browser environment. The system was imple-
+mented using JavaScript (ES6+), while all shaders—
+including vertex and fragment programs—were devel-
+oped in GLSL ES 3.0 and compiled at runtime. Using 
+this implementation, we evaluated our approach 
+against a 30 fps real-time performance constraint, fol-
+lowing established targets for interactive applications 
+[Ake18]. This threshold served as our primary bench-
+mark; to indicate this clearly, results in Table 2 meet-
+ing or exceeding this limit are bolded, while Figs. 13-
+15 include a solid red horizontal line to indicate the 30 
+fps requirement. Results comparing our baseline with 
+the proposed approach are summarised in Table 2. 
+Due to architectural differences, legacy hardware re-
+sults are restricted to a representative subset of origi-
+nal datasets. The M3 Pro, the primary platform for this 
+paper, reaches the hardware limit of 120 fps on the 
+base datasets. Fig. 13 shows the performance for 
+scaled stress-test configurations, demonstrating that 
+the empty-space skipping technique improves render-
+ing performance and scales directly with the density 
+threshold. The fps consistently improves as more empty 
+voxels are skipped. In stark contrast, the A14 Bionic 
+(Fig. 14) shows remarkable stability. Its fps remains 
+largely flat across all thresholds, suggesting that its per-
+formance is not primarily limited by fragment pro-
+cessing and is less sensitive to geometric complexity. 
+The Nvidia 1050M (Fig. 15), a discrete GPU, exhibits 
+the most volatile performance. For some datasets, in-
+creasing the threshold and thus the box count (Fig. 18) 
+leads to a significant decrease in fps; consequently, the 
+results reveal a strong dependency on hardware archi-
+tecture, with varying levels of efficiency observed 
+across the proposed greedy-based pipeline. 
+                      Device 
+Dataset 
+M3 Pro 
+18GB  
+A14  
+Bionic 4GB  
+Nvidia 
+1050M 
+4GB 
+Head128*128*137 120 60 60 
+Head512*512*273 120 48 24 
+Head768*768*273 120 Failed 16 
+Head1024*1024*273 92 Failed 12 
+Pancreas512*512*99 120 60 60 
+Slice 127: 61 rectangles 
+Packed Slice dimensions: 232x47 
+Final Volume per Slice dimension: 117x233 
+Slice 127: 61 rectangles 
+Packed Slice dimensions:  
+232x47 
+Final Volume per Slice  
+dimension: 233x47 
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+28
+WSCG 2026, CSRN Vol. 3601
+Table 2: Rendering performance for a range of da-
+tasets on the three test platforms used in this study. 
+ 
+Figure 13: Rendering performance (fps) on M3 Pro as 
+density threshold is increased. 
+ 
+Figure 14: Rendering performance (fps) on A14 as 
+density threshold is increased. 
+ 
+Figure 15: Rendering performance (fps) on Nvidia 
+1050M as density threshold is increased. 
+The memory-saving performance of the greedy pack-
+ing algorithm is shown in Fig.17. For dense datasets 
+like the Pancreas512x512x99 (Fig. 16 and Table 4), 
+the algorithm is effective and achieves significant 
+memory savings. However, for sparse datasets (results 
+marked with x in Fig. 1 7), notably the 
+Legs512x512x263 (Table 5), performance degrades 
+considerably, often resulting in an increase of memory 
+requirement rather than a saving. This limitation is ad-
+dressed by the post-packing stage.  
+ 
+(a)                             (b) 
+Figure 16: Greedy packing 2D visualisation (a) the orig-
+inal slice data, and (b) the relative patch dimensions. 
+ 
+Figure 17: Memory-saving performance of greedy-
+based approach across various datasets as density 
+threshold is increased. 
+The post-packing stage optimises inefficiently packed 
+layouts by enforcing a global slice orientation. Tables 
+3 to 5 with varying t (density threshold) present the 
+direct impact of this final corrective measure on reduc-
+ing memory requirement. 
+Threshold t = 0.16 t = 0.17 t = 0.18 t = 0.19 
+Greedy  
+Packing 
+-169.0% -157.2% -171.6% -66.4% 
+Post-packing 
+improved 
+73.7% 74.5% 73.6% 59.8% 
+Final memory 
+saved 
+29.2% 34.4% 28.3% 33.2% 
+Table 3: Evaluation of greedy-based approach 
+with/without post-packing across four threshold values 
+for the Head128x128x137 dataset. 
+Threshold t = 0.15 t = 0.20 t = 0.30 t = 0.40 
+Greedy  
+Packing 
+52.9% 54.6% 55.4% 57.4% 
+Post-packing 
+improved 
+0.0% 0.0% 0.0% 0.0% 
+Final memory 
+saved 
+52.9% 54.6% 55.4% 57.4% 
+Table 4: Evaluation of greedy-based approach 
+with/without post-packing across four threshold val-
+ues for the Pancreas512x512x99 dataset. 
+Threshold t = 0.35 t = 0.40 t = 0.45 t = 0.50 
+Greedy  
+Packing 
+-111.1% -281.2% -137.3% -16.3% 
+30
+45
+60
+75
+90
+0 0.030.050.070.120.160.190.240.30.33
+fps
+Density Threshold
+Head768x768x273 Head1024x1024x273
+20
+25
+30
+35
+40
+45
+50
+0 0.030.050.070.120.160.190.240.30.33
+fps
+Density Threshold
+Head128x128x137 Pancreas512x512x99
+0
+10
+20
+30
+40
+50
+0 0.030.050.070.120.160.190.240.30.33
+fps
+Density Threshold
+Head128x128x137 Head512x512x273
+Pancreas512x512x99
+-400.00%
+-350.00%
+-300.00%
+-250.00%
+-200.00%
+-150.00%
+-100.00%
+-50.00%
+0.00%
+50.00%
+100.00%
+0 0.050.10.150.20.250.30.350.40.450.5
+Memory saving
+Density threshold
+Head 128x128x137 Normal Arm512x512x122
+Pelvic 512x512x88 Abdominal512x512x89
+Chest 512x512x70 Liver 512x512x92
+Pancreas 512x512x99 Legs512x512x263
+Oral Tumour 512x512x84 Amputated Arm512x512x161
+real-time 
+real-time 
+real-time 
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+29
+WSCG 2026, CSRN Vol. 3601
+Post-packing 
+improved 
+42.3% 44.8% 49.9% 6.2% 
+Final memory 
+saved 
+-21.9% -110.5% -18.9% -9.1% 
+Table 5: Evaluation of greedy-based approach 
+with/without post-packing across four threshold val-
+ues for the Legs 512x512x263 dataset. 
+The results demonstrate that the post-packing stage is 
+a highly effective "damage control" measure. Its im-
+pact is most significant in cases where the initial 
+greedy packing failed. For the Head dataset (Table 3) 
+at density threshold t=0.17, the optimisation converted 
+a 157.2% memory increase into a final saving of 
+74.5%. Additionally, despite the fact that the algo-
+rithm doesn't perform well on sparse datasets at high 
+density thresholds, as shown in Table 5, it is still ef-
+fective on reclaiming the initial overhead. The pro-
+posed approach, regular 2D packing, is designed as an 
+alternative for this scenario.  
+Conversely, it made no changes to the already efficient 
+Pancreas dataset in Table 4. A detailed analysis of 
+these results is presented in the following section. 
+7. ANALYSIS 
+As summarised in Table 1, existing volume rendering 
+techniques navigate hardware memory constraints 
+with varying trade-offs. The proposed CPU-GPU hy-
+brid pipeline offers a streamlined alternative, along-
+side an additional strategy specifically designed for 
+sparse data handling. As the subsequent evaluations 
+will demonstrate, this structural advantage enables the 
+proposed approach to achieve an average memory re-
+duction of 30.9% against baseline 3D texture mapping, 
+while maintaining real-time performance on modern 
+unified memory. 
+Building upon this Foundation, this section interprets 
+the causes for observed differences in rendering speed, 
+memory efficiency, and visual quality. Whereas Li 
+and Kaufman’s approach [Li03a] achieves an average 
+of 3.1:1 compression rate on gradient textures, which 
+are combined with uncompressed density textures for 
+final rendering. This paper's enhanced greedy-based 
+rendering avoids memory increase by processing the 
+density texture only, ensuring any optimisation keeps 
+memory usage below the baseline. Furthermore, we 
+evaluate the performance of regular 2D packing ren-
+dering as an alternative to the greedy-based rendering. 
+7.1 Greedy-based Rendering 
+7.1.1 Rendering Performance 
+The experimental results reveal that the pipeline's per-
+formance is fundamentally tied to the hardware archi-
+tecture, particularly the memory model. The distinct 
+behaviours of the unified memory systems (M3 Pro, 
+A14 Bionic) versus the discrete GPU (Nvidia 1050M) 
+highlight a critical trade-off in this hybrid approach. 
+The M3 Pro and A14 Bionic platforms, which feature 
+a unified memory architecture, are largely insensitive 
+to the number of partitioned boxes. With the CPU, 
+GPU, and RAM integrated on a single chip, the cost 
+of transferring geometry data is minimal. As a result, 
+they benefit directly from the primary optimisation—
+empty-space skipping—without being significantly 
+penalised by the CPU-intensive partitioning and the 
+increased number of draw calls. 
+In contrast, the performance on the discrete Nvidia 
+1050M GPU illustrates the pipeline's main bottleneck. 
+Figs. 18 - 19 indicate a clear inverse relationship be-
+tween the number of boxes generated and the resulting 
+frame rate. When partitioning yields a high number of 
+individual boxes, the computational cost of the hybrid 
+approach becomes apparent. The combined impact of 
+CPU-bound partitioning, geometric data transfer, and 
+excessive draw calls eventually outweighs the benefits 
+of rendering fewer fragments. Nawfal and Ali [Naw18] 
+proposed a possible alternative for addressing this bot-
+tleneck. Their approach utilised CUDA to execute the 
+required computational operations concurrently on the 
+GPU. These pre-processing tasks, such as partitioning 
+and packing, could be migrated directly onto the de-
+vice which, when executed natively, allows the geo-
+metric data to remain entirely resident in vid eo 
+memory. This avoids the performance drop by never 
+requiring the CPU-to-GPU memory transfers during 
+the rendering pipeline. 
+ 
+Figure 18: Head dataset fps-box count correlation. 
+ 
+Figure 19: Pancreas dataset fps-box count correlation. 
+7.1.2 Memory Efficiency 
+The pipeline is built on a strategic trade-off between 
+rendering speed and memory efficiency. Its primary 
+limitation arises from the initial greedy packing, 
+which can result in significant memory overhead. For 
+large datasets, this can exceed GPU memory limits, 
+leading to the execution failures observed in our re-
+sults (Fig. 13: threshold = 0.16, 0.3 and Fig. 15: thresh-
+old = 0.16). While the post-packing optimisation is a 
+powerful corrective measure, it cannot always fully 
+0
+40
+80
+120
+160
+0 0.030.050.070.120.160.190.24 0.3 0.33
+box-fps
+Density Threshold
+Head128x128x137
+fps box count
+0
+20
+40
+60
+80
+100
+0 0.030.050.070.120.160.190.24 0.3 0.33
+box-fps
+Density Threshold
+Pancreas512x512x99
+fps box count
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+30
+WSCG 2026, CSRN Vol. 3601
+compensate for an inefficient initial layout. As demon-
+strated with the Head dataset (Table 3), the technique 
+successfully mitigates significant overhead; however, 
+for larger or sparser datasets, GPU memory limits may 
+still be reached, as evidenced by the execution failures 
+in Fig. 13 and 15. To address datasets that exceed the 
+GPU memory limit, an alternative approach was pro-
+posed by [Xue15] using an on-demand streaming 
+strategy. Their semi-adaptive partitioning approach 
+first divides the entire volume into smaller, independ-
+ent sub-blocks of varying sizes, each guaranteed to fit 
+within the GPU's memory. These blocks are organised 
+hierarchically into a Binary Space Partitioning (BSP) 
+tree [Vid08] which, when traversed according to the 
+viewpoint, allows only the currently visible blocks to 
+be loaded from external storage. This avoids memory-
+related failures by never requiring the entire dataset to 
+be resident in the GPU at once. 
+Another potential approach involves the two-stage 
+process of Block Trimming and Texture Block Merg-
+ing [Ton99]. In this approach, the first stage analyses 
+each partitioned data block to find the tightest bound-
+ing box of its non-empty "object voxels," effectively 
+discarding large, empty surrounding regions. These ir-
+regularly sized blocks are then merged into denser 
+"texture chunks" via horizontal and vertical merge op-
+erations to optimise memory usage. However, to main-
+tain high rendering performance while avoiding a sig-
+nificant increase in pre-processing time, we introduce 
+regular 2D packing rendering as a direct alternative. 
+To reduce the initial data footprint, future iterations 
+could integrate lossy compressions such as the Dis-
+crete Wavelet Transform (DWT), Tensor Approxima-
+tion (TA) or native hardware block compression for-
+mats—specifically Block Compression 7 (BC7), as it 
+natively accommodates the alpha channel required by 
+the volumetric datasets. However, because this pipe-
+line explicitly targets medical imaging, these tech-
+niques must be approached with caution; as noted in 
+the state-of-the-art survey by [Rod14], aggressive 
+thresholding or block truncation can eliminate critical 
+diagnostic details such as subtle tissue boundaries. 
+Alternatively, recent developments in modern 
+graphics APIs, such as Vulkan and Direct3D 12 offer 
+a lossless hardware-level solution through sparse tex-
+ture binding [Bil12, Obe12]. This mechanism decou-
+ples the dataset's virtual volume size from its physical 
+memory footprint. By utilising hardware-managed 
+page tables, the GPU natively performs virtual-to-
+physical address translation, ensuring that physical 
+memory pages are only allocated for the specific sub-
+regions actively being sampled.  
+To address the scalability issues currently facing on 
+larger datasets, a practical direction would be to incre-
+mentally integrate these API-level sparse texturing 
+features, building directly upon the proposed alterna-
+tive regular 2D packing approach. 
+7.2 Regular 2D packing Rendering 
+The regular 2D packing approach in Fig. 1 is designed 
+specifically for sparse datasets, for example, Legs 
+512x512x263, Oral Tumour 512x512x84, and Ampu-
+tated Arm 512x512x161. Based on experiments, Table 
+5 confirms that sparsity significantly impacts memory 
+efficiency, even after applying post-packing optimisa-
+tion. Fig. 20 describes the average memory saving 
+compared to the baseline across the density threshold 
+[0, 0.5]. While the regular 2D packing approach 
+matches the baseline’s memory usage and is 4 to 6 times 
+faster than the greedy-based approach (Fig. 22).The 
+greedy-based approach demonstrates divergent perfor-
+mance between dense and sparse datasets. Specifically, 
+while sparsity degrades memory efficiency for the 
+greedy-based approach on sparse datasets, it conversely 
+provides improvements on dense datasets. Fig. 20 im-
+plies memory performance changes drastically within 
+the threshold range of [0.4, 0.5]; Fig. 21 clearly shows 
+the range of dataset sparsity with its corresponding av-
+eraged memory performance. All datasets have above 
+60% sparsity, and the three sparse datasets (results 
+marked with 'x') have over 80% sparsity, resulting in 
+a memory overhead. However, two dense datasets 
+achieve better performance despite high sparsity; these 
+are considered more balanced than the others, having 
+high alpha voxels in one cluster and low alpha voxels in 
+the other(s). When a higher threshold is applied, it re-
+veals a distinct gap in alpha values; consequently, 
+empty regions are easily eliminated and only the in-
+formative ones retained. Therefore, having more spar-
+sity is only considered beneficial in this particular case. 
+ 
+Figure 20: Memory-saving performance on baseline, 
+regular 2D packing, and greedy-based approach on 
+dense dataset and sparse dataset. 
+-50.00%
+-40.00%
+-30.00%
+-20.00%
+-10.00%
+0.00%
+10.00%
+20.00%
+30.00%
+40.00%
+50.00%
+00.050.10.150.20.250.30.350.40.450.5
+Memory Saving (%)
+Density Threshold
+Baseline Regular 2D packing
+Greedy-Dense Greedy-Sparse
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+31
+WSCG 2026, CSRN Vol. 3601
+ 
+Figure 21: Impact of relative sparsity on memory sav-
+ings for density thresholds [0.4, 0.5]. 
+ 
+Figure 22: Processing time between baseline, greedy-
+based and regular 2D packing approaches. 
+7.1.3 Visual Quality Comparison (Baseline vs 
+Greedy-based Approach)  
+To ensure the memory optimisations did not compro-
+mise image quality, an experiment applying a density 
+threshold in the range [0, 0.5] was evaluated based on 
+the Structural Similarity Index Measure (SSIM) 
+[Wan09]. An SSIM value ≥ 0.95 (see results in Fig. 
+23) is considered equivalent to "Very high structural 
+similarity" [Fly13] (selected results shown in Figs. 24 
+- 26). Across the density threshold range [0, 0.29], our 
+system achieved an average memory saving of 30.9% 
+while maintaining an SSIM value ≥0.95. Over the 
+course of examinations, the radiologist may increase 
+the density threshold further based on their own re-
+quirement, which will lead to further saving s in 
+graphics memory. 
+ 
+Figure 23: Evaluation of memory savings and corre-
+sponding SSIM values.  
+8. CONCLUSION 
+This work presented a memory-reduction pipeline for 
+volume rendering based on 3D texture mapping. By ex-
+tending the greedy packing algorithm [Li03a] with a pro-
+posed post-packing optimisation algorithm, this method 
+achieved an average of 30.9% memory savings without 
+any negative impact on perceived image quality.  
+Furthermore, we addressed the observed memory effi-
+ciency loss in sparse datasets by introducing the regular 
+2D packing approach. This alternative is designed specif-
+ically to prevent memory overhead in scenarios where 
+the greedy algorithm is less effective, and this strategy 
+eliminates any scenarios where a memory saving wasn't 
+achievable. 
+Future work will focus on addressing larger datasets that 
+currently exceed memory limits by integrating semi-
+adaptive partitioning, utilising hierarchical subdivision to 
+enable view-dependent data streaming, as well as reduc-
+ing the pre-processing time of the greedy-based approach 
+by migrating tasks to the GPU to leverage parallelism, 
+thereby reducing computational cost and improving 
+graphics memory efficiency. 
+9. REFERENCES 
+[Ake18] Akenine-Möller, T., Haines, E., and Hoffman, 
+N.: Real-Time Rendering, Fourth Edition. A K Pe-
+ters/CRC Press, 2018. 
+[Bet05] Bethune, C. and Stewart, A. J.: Adaptive slice ge-
+ometry for hardware-assisted volume rendering. Jour-
+nal of Graphics Tools, vol. 10, no. 1, pp. 55–70, 2005. 
+[Bey15] Beyer, J., Hadwiger, M., and Pfister, H.: State-of-
+the-Art in GPU-Based Large-Scale Volume Visualiza-
+tion. Computer Graphics Forum, vol. 34, no. 8, pp. 13–
+37, 2015. 
+[Bil12] Bilodeau, B., Sellers, G., and Hillesland, K.: Par-
+tially Resident Textures on Next-Generation 
+GPUs. AMD GPU Technical Publications, 2012. 
+63%
+73%66%
+25%
+27%
+42%
+62%
+-40.00%
+-30.00%
+-20.00%
+-10.00%
+0.00%
+10.00%
+20.00%
+30.00%
+40.00%
+50.00%
+60.00%
+70.00%
+80.00%
+60.00% 70.00% 80.00% 90.00% 100.00%
+Memory Saving
+Sparsity
+Averaged: Sparsity-Memory Saving
+legs512x512x263 Oral Tumour512x512x84
+Amputated Arm512x512x161 Head128x128x137
+Normal Arm512x512x122 Pelvic512x512x88
+Abdominal512x512x89 chest512x512x70
+Liver512x512x92 Pancreas512x512x992
+0
+2
+4
+6
+8
+00.050.10.150.20.250.30.350.40.450.5
+Processing time(s)
+Density Threshold
+Baseline Greedy-based Regular 2D packing
+0.94
+0.95
+0.96
+0.97
+0.98
+0.99
+1
+0.0%10.0%20.0%30.0%40.0%50.0%60.0%70.0%80.0%
+SSIM
+Memory Saving
+Memory Saving -SSIM
+Head128x128x137 Normal Arm512x512x122
+Pelvic 512x512x88 Abdominal512x512x89
+Chest 512x512x70 Liver 512x512x92
+Pancreas 512x512x99 Legs512x512x263
+Oral Tumour 512x512x84 Amputated Arm 512x512x161
+-32% 
+-20% 
+-5% 
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+32
+WSCG 2026, CSRN Vol. 3601
+[Cab94] Cabral, B., Cam, N., and Foran, J.: Accelerated 
+volume rendering and tomographic reconstruction us-
+ing texture mapping hardware. Proceedings of the 1994 
+Symposium on Volume Visualization (VVS '94), pp. 91–
+98, 1994. 
+[Cra09] Crassin, C., Neyret, F., Lefebvre, S., and Eise-
+mann, E.: GigaVoxels: Ray-guided streaming for effi-
+cient and detailed voxel rendering. Proceedings of the 
+Symposium on Interactive 3D Graphics and Games 
+(I3D '09), pp. 15–22, 2009. 
+[Fly13] Flynn, J. R., Ward, S., Abich IV, J., and Poole, D.: 
+Image Quality Assessment Using the SSIM and the 
+Just Noticeable Difference Paradigm. In Proc. 
+EPCE/HCII 2013, Part I, LNAI 8019, Springer-Verlag, 
+pp. 23–30, 2013. 
+[Hoe16] Hoetzlein, R. K.: GVDB: Raytracing Sparse 
+Voxel Database Structures on the GPU. Proceedings of 
+High Performance Graphics, pp. 109–117, 2016. 
+[Hua12] Huang, E., and Korf, R. E.: Optimal Rectangle 
+Packing: An Absolute Placement Approach. Journal of 
+Artificial Intelligence Research, vol. 46, pp. 47–87, 
+2012. 
+[Jyl10] Jylänki, J.: A Thousand Ways to Pack the Bin - A 
+Practical Approach to Two-Dimensional Rectangle Bin 
+Packing. Independent publication/Technical Report, 
+2010. 
+[Kah03] Kähler, R., Simon, M., and Hege, H.-C.: Interac-
+tive volume rendering of large sparse data sets using 
+adaptive mesh refinement hierarchies. IEEE Transac-
+tions on Visualization and Computer Graphics, vol. 9, 
+no. 3, pp. 341–351, 2003. 
+[Kau16] Kauker, D., Falk, M., Reina, G., Ynnerman, A., 
+and Ertl, T.: VoxLink: Combining sparse volumetric 
+data and geometry for efficient rendering. Computa-
+tional Visual Media, vol. 2, no. 1, pp. 45–56, 2016. 
+[Kru03] Krüger, J. and Westermann, R.: Acceleration tech-
+niques for GPU-based volume rendering. Proceedings 
+of the 14th IEEE Visualization 2003 (VIS '03), pp. 287–
+292, 2003. 
+[Lac94] Lacroute, P. and Levoy, M.: Fast volume render-
+ing using a shear-warp factorization of the viewing 
+transformation. Proceedings of the 21st Annual Confer-
+ence on Computer Graphics and Interactive Tech-
+niques (SIGGRAPH '94), pp. 451–458, 1994. 
+[LaM99] LaMar, E. C., Hamann, B., and Joy, K. I.: Multi-
+resolution techniques for interactive texture-based vol-
+ume visualization. Proceedings of Visualization '99 
+(VIS '99), pp. 355–362, 1999. 
+[Lee22] Lee, S., and Kye, H.: Efficient MIP volume ren-
+dering via fast SIMD interpolation and memory access 
+reordering. Multimedia Tools and Applications, vol. 82, 
+pp. 10515–10534, 2022. 
+[Lef06] Lefebvre, S., and Hoppe, H.: Perfect spatial hash-
+ing. Proceedings of ACM SIGGRAPH, pp. 579–588, 
+2006. 
+[Li03a] Li, W. and Kaufman, A.: Texture Partitioning and 
+Packing for Accelerating Texture-based Volume Ren-
+dering. Proceedings of Graphics Interface 2003, pp. 
+81–88, 2003. 
+[Li03b] Li, W., Mueller, K., and Kaufman, A.: Empty 
+space skipping and occlusion clipping for texture-based 
+volume rendering. Proceedings of the 14th IEEE Visu-
+alization 2003 (VIS '03), pp. 317–324, 2003. 
+[Mor20] Morrical, N., Wald, I., Usher, W., and Pascucci, 
+V.: Accelerating Unstructured Mesh Point Location 
+With RT Cores. IEEE Transactions on Visualization 
+and Computer Graphics, vol. 28, no. 7, pp. 2634–2646, 
+2020. 
+[Mus13] Museth, K.: VDB: High-resolution sparse vol-
+umes with dynamic topology. ACM Transactions on 
+Graphics, vol. 32, no. 3, Article 27, 2013. 
+[Naw18] Nawfal, S., and Ali, F.: The acceleration of 3D 
+graphics transformations based on CUDA. Journal of 
+Engineering, Design and Technology, vol. 16, no. 6, 
+pp. 925–937, 2018. 
+[Obe12] Obert, J., Van Waveren, J., and Sellers, G.: Virtual 
+texturing in software and hardware. SIGGRAPH '12 
+Courses, 2012. 
+[Rod14] Balsa Rodríguez, M., Gobbetti, E., Iglesias Gui-
+tián, J. A., Makhinya, M., Marton, F., Pajarola, R., and 
+Suter, S. K.: State-of-the-Art in Compressed GPU-
+Based Direct Volume Rendering. Computer Graphics 
+Forum, vol. 33, no. 6, pp. 77–100, 2014. 
+[Ton99] Tong, X., Wang, W., Tsang, W., and Tang, Z.: Ef-
+ficiently Rendering Large Volume Data Using Texture 
+Mapping Hardware. Proceedings of the Joint Eu-
+rographics - IEEE TCVG Symposium on Visualization 
+(VisSym '99), pp. 121–132, 1999. 
+[Vid08] Vidal, V., Mei, X., and Decaudin, P.: Simple 
+empty-space removal for interactive volume render-
+ing. Journal of Graphics Tools, vol. 13, no. 2, pp. 21–
+36, 2008. 
+[Wan09] Wang, Z. and Bovik, A. C.: Mean squared error: 
+Love it or leave it? A new look at Signal Fidelity 
+Measures. IEEE Signal Processing Magazine, vol. 26, 
+no. 1, pp. 98–117, 2009. 
+[Wei04] Weiskopf, D., Weiler, M., and Ertl, T.: Maintain-
+ing constant frame rates in 3D texture-based volume 
+rendering. Proceedings of Computer Graphics Interna-
+tional (CGI '04), pp. 604–607, 2004. 
+[Xue15] Xue, J. and Lü, K.: Volume visualization for out-
+of-core 3d images based on semi-adaptive partition-
+ing. 2015 IEEE International Conference on Image 
+Processing (ICIP), pp. 1503–1507, 2015. 
+[Yan05] Yang, H. and Gu, L.: GPU-based volume rendering 
+for medical image visualization. Proceedings of the 
+2005 IEEE Engineering in Medicine and Biology 27th 
+Annual Conference, pp. 5145–5148, 2005. 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+33
+WSCG 2026, CSRN Vol. 3601
+ 
+Figure 24: Visual quality comparison for Chest512×512×70 at 0.50 density threshold. 
+ 
+Figure 25: Visual quality comparison for Head128x128x137 at 0.25 density threshold  
+ 
+Figure 26: Visual quality comparison for Liver512x512x92 at 0.50 density threshold
+ 
+Original image: Chest Density threshold: 0.50 
+SSIM: 0.9794 
+Original image: Head Density threshold: 0.25 
+SSIM: 0.9597 
+Original image: Liver Density threshold: 0.50 
+SSIM: 0.9872 
+ISSN 2464-4617 (print)
+ISSN 2464-4625 (online) Computer Science Research Notes - CSRN http://www.wscg.eu
+34
+WSCG 2026, CSRN Vol. 3601

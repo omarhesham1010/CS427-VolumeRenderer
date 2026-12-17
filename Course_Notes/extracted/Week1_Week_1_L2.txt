@@ -1,0 +1,97 @@
+--- slide 1
+CS427 – 3D VisualizationWeek 1 – Lecture 2
+1
+
+
+Assoc. Prof. Mohamed Nagy Saad
+Faculty of Computer Science 
+October University for Modern Sciences and Arts
+(MSA University)
+
+--- slide 2
+The Foundations of Digital Space
+--- slide 3
+Introduction to Transformations
+Definition: Operations that change object’s position, orientation, or size.
+Importance: Used in modeling, animation, and simulations.
+Types: 2D vs 3D transformations.
+3
+--- slide 4
+4
+--- slide 5
+Regular Polygons: A polygon is a 2D shape with straight sides.To be a regular polygon all the sides and angles must be the same:
+Irregular Polygons: they are polygons, but not regular polygons:
+Curved Shapes: These are also 2D shapes that are not polygons because they have curves:
+
+5
+--- slide 6
+6
+Solid Geometry is about three-dimensional objects like cubes, prisms, cylinders and spheres.
+--- slide 7
+7
+--- slide 8
+8
+--- slide 9
+Difference Between Scale and Shear
+Scale Transformation:
+• Changes the size of an object along X, Y, or Z axes.
+• Keeps angles intact (except in non-uniform scaling).
+• Example: A square scaled becomes a larger rectangle.
+
+Shear Transformation:
+• Slants or skews the shape, distorting angles.
+• Shape becomes a parallelogram (in 2D).
+• Example: A square under shear becomes slanted.
+--- slide 10
+Scale Transformation
+--- slide 11
+Shear Transformation
+--- slide 12
+12
+--- slide 13
+13
+--- slide 14
+14
+--- slide 15
+15
+--- slide 16
+Basic 2D Transformations :
+
+
+--- slide 17
+17
+--- slide 18
+18
+--- slide 19
+19
+
+
+--- slide 20
+20
+--- slide 21
+Basic 2D Transformations :
+
+
+--- slide 22
+Basic 2D Transformations :
+
+
+
+--- slide 23
+Basic 2D Transformations :
+
+
+
+--- slide 24
+Basic 2D Transformations :
+
+
+
+--- slide 25
+Basic 2D Transformations :
+
+
+--- slide 26
+Basic 2D Transformations :
+
+

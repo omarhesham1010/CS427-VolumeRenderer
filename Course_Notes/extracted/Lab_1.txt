@@ -1,0 +1,75 @@
+ 
+Download Visual Studio. If you have not done so, you can download it 
+from https://www.visualstudio.com/downloads. 
+• Check the Desktop development with C++ workload box as you 
+download. If necessary, scroll down the page (see below image). 
+ 
+Create a C++ empty project.  
+If you are opening Visual Studio for first time. Click Create a new project. 
+• In Create a new project wizard, in the list of templates, select Empty 
+Project Start from scratch with C++ for Windows. Provides no starting 
+files. (See images below, you can type Empty Project in search box above 
+the list and hit ↵ Enter) > click it > click Next. 
+ 
+
+ 
+• Check "Place solution and project in the same directory"(see 
+below image). Click Create. Wait till Visual Studio instance appears. 
+ 
+
+Add your Source file to the project. 
+• In "Solution Explorer" window right click the "Source Files" folder (the last 
+one) > click "Add" > "New Item…" 
+ 
+• In the "Add New Item" wizard instead of "FileName" type Main > hit ↵ 
+Enter). The source file Main.cpp will open in the main text editor but leave 
+the file blank for now. 
+ 
+
+• Downloading freeGLUT and GLEW "Libraries & Includes.zip" from the 
+following link  
+https://e-learning.msa.edu.eg/course/view.php?id=1157 
+• Copy and Extract the contents of "Libraries & Includes.zip" into the 
+project's directory (Check the below images). 
+ 
+  
+
+• Configure "Properties Pages". In Solution Explorer, right click on the name 
+of your project, and select Properties (the last one).  
+ 
+• In Property Pages wizard main menu,  
+1. Configuration: All Configuration. 
+2. Platform: All Platforms. 
+3. Click Configuration Manager. 
+ 
+
+• In "Configuration Manager" wizard 
+1. In "Active solution platform:" select x64 
+2. In "Platform", select x64  
+3. Click Close. 
+ 
+• Open the C/C++ drop-down menu. Click General > Additional Include 
+Directories > down arrow at the right of the field > click <Edit...>  
+ 
+
+• Insert the path to the extracted "include" folder (for example, 
+"C:Users\username\source\repos\Projectinclude") on an empty line.  
+ 
+• Open the Linker drop-down menu, and click General > click Additional 
+Library Directories entry > down arrow at the right of the field > <Edit...>.  
+ 
+
+• on an empty line, paste the path to the “lib” folder you extracted (For 
+Example: “C:\Users\username\source\repos\Project\lib”)  
+ 
+• In the Linker drop-down menu, click Input > click the Additional 
+Dependencies entry > the down arrow at the right of the field > click 
+<Edit...>.  
+ 
+
+• Copy freeglut.lib; glew32.lib; and paste on the top-most text box of 
+the Additional Dependencies wizard. 
+ 
+• Click Apply, then OK on the Property Pages wizard.  
+ 
+ 

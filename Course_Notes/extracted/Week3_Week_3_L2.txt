@@ -1,0 +1,368 @@
+--- slide 1
+CS427 – 3D VisualizationWeek 3 – Lecture 2
+Fall 2026
+1
+
+
+Assoc. Prof. Mohamed Nagy Saad
+Faculty of Computer Science 
+October University for Modern Sciences and Arts
+(MSA University)
+
+--- slide 2
+NOTES: بث بنظام NTSC
+--- slide 3
+Color Models
+Luminance-Inphase-Quadrature (YIQ) Model:
+It is used for American color TV broadcasting (the NTSC system).
+
+The principal advantage of the YIQ model in image processing is that the luminance  component can be processed without affecting color. The other two components (I,Q)  determine the color!
+
+The visual system is more sensitive to luminance changes than it is to hue or  saturation.
+
+Thus, during transmission, larger bandwidth (or #bits) are assigned to the Y  component relative to that of the IQ components.
+--- slide 4
+Color Models
+
+--- slide 5
+Color Models
+From the previous discussion, it should be obvious that there are different ways to model color.
+We will consider two very popular models used in color image processing:
+RGB (Red Green Blue)
+HSI (Hue Saturation Intensity)
+--- slide 6
+RGB
+The model is based on a Cartesian coordinate system.
+RGB values are at 3 corners.
+Cyan magenta and yellow are at three other corners.
+Black is at the origin.
+White is the corner furthest from the origin.
+Different colors are points on or inside the cube represented by RGB vectors.
+--- slide 7
+RGB
+Images represented in the RGB color model consist of three component images – one for each primary color.
+When fed into a monitor these images are combined to create a composite color image.
+The number of bits used to represent each pixel is referred to as the color depth.
+A 24-bit image is often referred to as a full-color image as it allows = 16,777,216 colors.
+--- slide 8
+The HSI Color Model
+RGB is useful for hardware implementations and is related to the way in which the human visual system works. 
+However, RGB is not a particularly intuitive way in which to describe colors.
+Rather, when people describe colors they tend to use hue, saturation and brightness (Intensity).
+RGB is great for color generation, but HSI is great for color description.
+--- slide 9
+The HSI Color Model
+The HSI model uses three measures to describe colors:
+Hue: A color attribute that describes a pure color (pure yellow, orange or red).
+Saturation: Gives a measure of how much a pure color is diluted with white light.
+Intensity: Brightness is nearly impossible to measure because it is so subjective. Instead, we use intensity. Intensity is the same achromatic notion that we have seen in grey level images.
+--- slide 10
+Conceptual relationship between RGB and HSI color models
+Consider if we stand this cube on the black vertex and position the white vertex directly above it.
+--- slide 11
+HSI, Intensity & RGB
+Now the intensity component of any color can be determined by passing a plane perpendicular to the intensity axis and containing the color point.
+The intersection of the plane with the intensity axis gives us the intensity component of the color.
+--- slide 12
+HSI, Hue & RGB
+In a similar way, we can extract the hue from the RGB color cube.
+Consider a plane defined by the three points cyan, black and white.
+All points contained in this plane must have the same hue (cyan) as black and white cannot contribute hue information to a color.
+--- slide 13
+The HSI Color Model
+Consider if we look straight down at the RGB cube as it was arranged previously.
+We would see a hexagonal shape with each primary color separated by 120°and secondary colors at 60°from the primaries.
+So, the HSI model is composed of a vertical intensity axis and the locus of color points that lie on planes perpendicular to that axis.
+--- slide 14
+The HSI Color Model
+To the right, we see a hexagonal shape and an arbitrary color point.
+The hue is determined by an angle from a reference point, usually red.
+The saturation is the distance from the origin to the point.
+The intensity is determined by how far up the vertical intensity axis this hexagonal plane sits (not apparent from this diagram.
+--- slide 15
+The HSI Color Model
+Because the only important things are the angle and the length of the saturation vector, this plane is also often represented as a circle or a triangle.
+--- slide 16
+HSI Model Examples
+--- slide 17
+HSI Model Examples
+--- slide 18
+--- slide 19
+
+=
+       Color Models
+
+Hue-Saturation-Value (HSV) Model:
+
+
+--- slide 20
+Converting from RGB to HSI
+--- slide 21
+NOTES: chroma  A measure of colorfullness, similar to saturation but expressed relative to an area of similarly illuminated white.
+Luma is the weighted average of gamma-corrected R, G, and B, based on their contribution to perceived lightness, long used as the monochromatic dimension in color television broadcast. 
+--- slide 22
+Pseudo Color Image Processing
+Pseudo color (also called false color) image processing consists of assigning colors to grey values based on a specific criterion.
+The principle use of pseudo color image processing is for human visualization.
+--- slide 23
+--- slide 24
+Pseudo Color Image Processing – Intensity Slicing
+Intensity slicing and color coding is one of the simplest kinds of pseudo color image processing.
+First, we consider an image as a 3D function mapping spatial coordinates to intensities (that we can consider heights).
+Now, consider placing planes at certain levels parallel to the coordinate plane.
+If a value is one side of such a plane it is rendered in one color, and a different color if on the other side.
+--- slide 25
+--- slide 26
+--- slide 27
+27
+--- slide 28
+--- slide 29
+Pseudo Color Processing
+--- slide 30
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Pseudo-Color Image Processing
+	Alternatively you can do the following non-linear mapping using  arbitrary transformation function.
+Gray image
+RED- trans.
+GREEN- trans.
+BLUE- trans.
+
+

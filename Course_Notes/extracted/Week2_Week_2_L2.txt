@@ -1,0 +1,136 @@
+--- slide 1
+CS427 – 3D VisualizationWeek 2 – Lecture 2
+Fall 2026
+1
+
+
+Assoc. Prof. Mohamed Nagy Saad
+Faculty of Computer Science 
+October University for Modern Sciences and Arts
+(MSA University)
+
+--- slide 2
+Three Dimensional Geometric Transformations
+Reflection
+Matrix Representations and Homogeneous Coordinates
+2
+--- slide 3
+Other 2D Transformations
+Reflection (Mirror)
+Transformation that produces a mirror image of an object
+
+3
+--- slide 4
+Reflection 
+Image is generated relative to an axis of reflection by rotating the object 180° about the reflection axis
+Reflection about the line y=0 (the x axis) (previous slide)
+
+4
+Other 2D Transformations (cont.)
+--- slide 5
+Other 2D Transformations (cont.)
+Reflection
+Reflection about the line x=0 (the y axis)
+
+5
+--- slide 6
+6
+Reflection about the origin
+Other 2D Transformations (cont.)
+--- slide 7
+7
+Reflection about the line y=x
+Other 2D Transformations (cont.)
+--- slide 8
+8
+Reflection about the line y=-x
+Other 2D Transformations (cont.)
+--- slide 9
+--- slide 10
+Matrix Representations and Homogeneous Coordinates
+Many graphics applications involve sequences of geometric transformations
+Animations
+Design and picture construction applications
+We will now consider matrix representations of these operations
+Sequences of transformations can be efficiently processed using matrices
+10
+--- slide 11
+--- slide 12
+Matrix Representations and Homogeneous Coordinates (cont.)
+To produce a sequence of operations, such as scaling followed by rotation then translation, we could calculate the transformed coordinates one step at a time
+
+A more efficient approach is to combine transformations, without calculating intermediate coordinate values
+
+
+12
+--- slide 13
+Matrix Representations and Homogeneous Coordinates (cont.)
+Multiplicative and translational terms for a 2D geometric transformation can be combined into a single matrix if we expand the representations to 3 by 3 matrices
+
+We can use the third column for translation terms, and all transformation equations can be expressed as matrix multiplications
+13
+--- slide 14
+Matrix Representations and Homogeneous Coordinates (cont.)
+Expand each 2D coordinate (x, y) to three element representation (xw, yw, w) called homogeneous coordinates
+w is the homogeneous parameter such that 	                 x = xw/w, 	 y = yw/w,
+ infinite homogeneous representations for a point
+A convenient choice is to choose w = 1
+14
+--- slide 15
+--- slide 16
+Homogeneous Coordinates:
+16
+
+
+
+--- slide 17
+--- slide 18
+closed under composition
+Composition means performing one transformation after another. For example:
+First rotate a shape, then scale it.
+Or reflect a shape, then translate it.
+Closed under composition means:
+If you apply transformation A, then transformation B, the combined effect is still a transformation that can be described by a single linear transformation (often represented by a matrix).
+Mathematically, if T1​ and T2​ are linear transformations, then T2∘T1​ is also a linear transformation.
+18
+--- slide 19
+closed under composition
+Why is this important?
+
+It allows us to combine multiple transformations into one.
+It simplifies computation and analysis, especially in graphics, robotics, and physics.
+It ensures consistency and predictability in transformation behavior.
+19
+--- slide 20
+--- slide 21
+--- slide 22
+Common 3D Shapes:
+22
+
+It is called three-dimensional,or 3D, because there arethree dimensions: width, depth and height.
+
+Properties
+Solids have properties (special things about them), such as:
+volume (think of how much water it could hold)
+surface area (think of the area you would have to paint)
+how many vertices (corner points), faces and edges they have
+--- slide 23
+Representing 3D points using vectors
+3D point as 3‐vector
+3D point using affine homogeneous coordinates as 4‐vector
+23
+--- slide 24
+--- slide 25
+--- slide 26
+--- slide 27
+
+--- slide 28
+Rotation around an axis parallel to x-axis
+--- slide 29
+--- slide 30
+
+--- slide 31
+--- slide 32
+--- slide 33
+--- slide 34
+--- slide 35

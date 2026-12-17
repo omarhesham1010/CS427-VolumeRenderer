@@ -1,0 +1,194 @@
+--- slide 1
+CS427 – 3D VisualizationWeek 3 – Lecture 1
+Fall 2026
+1
+
+
+Assoc. Prof. Mohamed Nagy Saad
+Faculty of Computer Science 
+October University for Modern Sciences and Arts
+(MSA University)
+
+--- slide 2
+--- slide 3
+--- slide 4
+--- slide 5
+--- slide 6
+--- slide 7
+--- slide 8
+--- slide 9
+Color Fundamentals 
+3 basic qualities are used to describe the quality of a chromatic light source:
+Radiance: the total amount of energy that flows from the light source (measured in watts)
+Luminance: the amount of energy an observer perceives from the light source (measured in lumens)
+Note we can have high radiance, but low luminance
+Brightness: a subjective (practically unmeasurable) notion that embodies the intensity of light
+
+--- slide 10
+Color Fundamentals
+The colors that humans perceive in an object are determined by the nature of the light reflected from the object.
+For example, green objects reflect light with wave lengths primarily in the range of 500 – 570 nm whileabsorbing most of the energy at other wavelengths.
+
+White Light
+Colours Absorbed
+Green Light
+
+
+
+
+
+
+
+
+--- slide 11
+--- slide 12
+--- slide 13
+Ahmed Fahmy, PhD
+
+The  Human  Visual System
+
+Image processing techniques that are based on  good understanding of the human visual system is  most powerful.
+
+
+13
+Fovea diameter = 1.5 mm, 
+Eye dynamic range = 1010
+--- slide 14
+Saturate only in intense light
+High temporal resolution
+High density in fovea  (sensitive to direct axial rays)
+Sensitive to colors (Chromatic)
+Less numerous (6-7 million)
+
+RODS
+High sensitivity to light  (Night Vision - Scotopic)
+More photo-pigment  capture more light
+Saturate in daylight
+Low temporal resolution
+Low density in retina center (fovea)  (sensitive to peripheral rays)
+Not sensitive to colors (Achromatic)
+More numerous (75-150 million)
+
+CONES
+Lower sensitivity  (Day Vision - Photopic)
+Less photopigment
+
+NOTES: Tempo = speed
+--- slide 15
+
+15
+Left Eye
+Human color vision is achieved through 6 to 7 million cones in each eye.
+
+A blind spot is an obscuration of the visual field. 
+It is the place in the visual field that corresponds to the lack of light-detecting photoreceptor cells on the optic disc of the retina where the optic nerve passes through the optic disc.
+Some processes in our brains interpolate the blind spot based on surrounding detail and information from the other eye, so we do not normally perceive the blind spot.
+
+--- slide 16
+Purkinje Shift
+It is the tendency for the peak luminance sensitivity of the eye to shift toward the blue end of the color spectrum at low illumination levels as part of dark adaptation.
+In consequence, reds will appear darker relative to other colors as light levels decrease.
+The effect is named after the Czech anatomist Jan Evangelista Purkyně.
+It describes the general shifting of spectral sensitivity due to pooling of rod and cone output signals as a part of dark/light adaptation.
+
+16
+--- slide 17
+NOTES: Hue درجة اللون  
+--- slide 18
+
+18
+65%
+33%
+2%
+--- slide 19
+Human Visual System
+Is  everything COLORED?! How  about GRAY!
+A GRAY color is a homogeneous mix of equal  quantity of RED+GREEN+BLUE
+What is the retina response to gray light!
+Experiment: connect eight light bulbs to eight power sources whose output  are varied linearly from 0 to 7 mW
+What  you see is…
+
+
+The step from 6 to 7 seems much greater in brightness than the step between 0  to 1.
+That is, linear variation in the light intensity is not visualized as linear!!!
+This is known as the power law.
+
+
+
+
+
+19
+--- slide 20
+Gene responsible for cones is coated on X chromosome
+--- slide 21
+
+
+Rods cells: sensitive to light (even if very low; scotopic vision)
+Cones cells: less sensitive to light, sensitive to colors (photopic vision)
+Mesopic vision:  intermediate form of vision  where both rods and cones are  active
+3-types of Cones cells:  Sensitive to Long (red), Medium (green),  Short (blue) wavelengths
+
+Any color spectrum (f) can  be decomposed to three coeff.  c = [L M S]T . f
+Color Fundamentals
+NOTES: Scotopic = ظلامية – Photopic = ضيائية (صباحية)
+--- slide 22
+--- slide 23
+The International Commission on Illumination (CIE) specified a Color  Matching Functions (R,G,B); as shown in figure.
+The coefficients associated with  these functions are called:
+tri-stimulus values (R,G,B)
+c = [R G B]T . f
+
+Color Fundamentals
+--- slide 24
+--- slide 25
+Color Fundamentals
+The International Commission on Illumination (CIE) specified the  following wavelengths for the primary colors:
+red (700nm), green (546.2nm), and blue (435.8nm).
+The primary colors can be added to generate secondary colors:  magenta (r+b), cyan (g+b), and yellow (r+g).
+--- slide 26
+--- slide 27
+--- slide 28
+Color
+F
+undamentals
+
+Any three colors cannot generate  the entire range of colors.
+The CIE choice of RGB wavelengths  maximizes the number of displayed  colors.
+
+
+
+
+
+Curve: colors on printing device.
+
+Any straight line joining two points in the diagram defines all of the different colors that can be obtained by combining these two colors additively.
+This can be easily extended to three points.
+The diagram is not meant to show you how colors look like! It is just an illustration of  the concept behind the CIE standard.
+
+--- slide 29
+--- slide 30
+
+Cyan-Magenta-Yellow (CMY) Model:
+
+
+
+Color Models
+NOTES: Magenta = أرجوانى – Cyan = 
+--- slide 31
+Color Models
+CMY is a subtractive color model:
+
+It is used in hardcopy printing.
+On a TV: if one wants to generate white color, he needs to excite all the  phosphorus on the screen (R+G+B). If he wants black, he need to shut off all the  colors!
+To print black color on a white paper, you need to add all types on ink you have to  suppress the white background!
+If you want to print a Green color, then add Blue+Red inks= (1-Green)= Magenta
+To save color ink, printers are usually equipped with Black ink to mix it with the  CMY inks (i.e., CMYK model)
+
+31
+--- slide 32
+
+
+=
+
+=
+Color Models

@@ -1,0 +1,1243 @@
+IntuiTF: MLLM-Guided Transfer Function Optimization for Direct
+Volume Rendering
+Yiyao Wang, Bo Pan, Ke Wang, Han Liu, Jinyuan Mao, Yuxin Liu, Minfeng Zhu, Xiuqi Huang, Weifeng Chen,
+Bo Zhang, Wei Chen
+“Realistic head anatomy with 
+full-opque silver skull, white
+ teeth,  and semi-opaque skin.”
+“Photorealistic foot anatomy 
+with full-opaque bone, red blood
+ vessels, and semi-opaque skin.”
+“A potted tree with brown pot
+ silver branch and golden leaves.”
+/gid00021/gid00032/gid00051/gid00047/gid00001/gid00010/gid00041/gid00047/gid00032/gid00041/gid00047/gid00001/gid00008/gid00048/gid00036/gid00031/gid00032/gid00031/gid00001/gid00021/gid00007/gid00001/gid00005/gid00032/gid00046/gid00036/gid00034/gid00041
+"A vibrant, mesmerizing flame 
+with multicolored hues dancing
+ and intertwining."
+(G)(F)(E) (H)
+/gid00010/gid00040/gid00028/gid00034/gid00032/gid00001/gid00010/gid00041/gid00047/gid00032/gid00041/gid00047/gid00001/gid00008/gid00048/gid00036/gid00031/gid00032/gid00031/gid00001/gid00021/gid00007/gid00001/gid00005/gid00032/gid00046/gid00036/gid00034/gid00041
+(C)(B)(A) (D)
+Fig. 1: Examples of transfer functions designed using our approach. The first row (A–D) illustrates text -guided designs, with the
+corresponding user descriptions shown below each image. The second row (E–H) illustrates image -guided designs, where each
+bottom-right inset shows the user -provided reference: (E) reuses the rendered foot from (A), (F) and (G) uses images from other
+papers, and (H) uses sketch annotations on a rendered tooth to indicate desired coloring.
+Abstract— Direct volume rendering (DVR) is a fundamental technique for visualizing volumetric data, where transfer functions (TFs)
+play a crucial role in extracting meaningful structures. However, designing effective TFs remains unintuitive due to the semantic gap
+between user intent and TF parameter space. Although numerous TF optimization methods have been proposed to mitigate this issue,
+existing approaches still face two major challenges: the vast exploration space and limited generalizability. To address these issues, we
+propose IntuiTF , a novel framework that leverages Multimodal Large Language Models (MLLMs) to guide TF optimization in alignment
+with user intent. Specifically, our method consists of two key components: ① an evolution-driven explorer for effective exploration of the
+TF space, and ② an MLLM-guided human-aligned evaluator that provides generalizable visual feedback on rendering quality. The
+explorer and the evaluator together establish an efficient Trial-Insight-Replanning paradigm for TF space exploration. We further extend
+our framework with an interactive TF design system. We demonstrate the broad applicability of our framework through three case
+studies and validate the effectiveness of each component through extensive experiments. We strongly recommend readers check our
+cases, demo video, and source code at:https://github.com/wyysteelhead/IntuiTF.
+Index Terms—Transfer function, direct volume rendering, multimodal large language model, evolutionary algorithms
+• Yiyao Wang, Bo Pan, Ke Wang, Han Liu, Jinyuan Mao, Yuxin Liu, Xiuqi
+Huang and Wei Chen are with the State Key Lab of CAD&CG, Zhejiang
+University, and Wei Chen is also with the Laboratory of Art and
+Archaeology Image (Zhejiang University), Ministry of Education, China.
+E-mail: {wangyiyao|bopan|wangke088|3230103768|jymao|
+yuxin.liu|chenvis}@zju.edu.cn.
+• Weifeng Chen is with Zhejiang University of Finance&Economics. E-mail:
+cwf818@zufe.edu.cn.
+• Minfeng Zhu, Bo Zhang is with Zhejiang University. E-mail:
+{minfeng_zhu@zju.edu.cn,|zhangboknight@gmail.com}.
+1 INTRODUCTION
+Direct volume rendering (DVR) is a fundamental technique for visu-
+alizing volumetric data in scientific visualization. Transfer function
+(TF) plays a crucial role in mapping volumetric data to optical prop-
+erties such as color and opacity [22]. A well-designed TF not only
+enhances image fidelity but also underpins downstream interactions
+Manuscript received xx xxx. 201x; accepted xx xxx. 201x. Date of Publication
+xx xxx. 201x; date of current version xx xxx. 201x. For information on
+obtaining reprints of this article, please send e-mail to: reprints@ieee.org.
+Digital Object Identifier: xx.xxxx/TVCG.201x.xxxxxxx
+arXiv:2506.18407v2  [cs.GR]  9 Sep 2025
+and analysis [1, 34]. Nevertheless, designing appropriate TFs remains a
+longstanding challenge [30]. TF design is inherently an iterative pro-
+cess: experts systematically trial different candidates by exploring the
+TF space, gain insights through visual inspection of these candidates,
+and replan their search strategy to better align with their analytical goals.
+This reliance on a manual, iterative loop makes TF design a tedious,
+trial-and-error process that demands significant domain expertise.
+Over the past two decades, researchers have explored numerous
+methods for intuitive TF design. Early approaches attempted to fa-
+cilitate TF design via optimization guided by quantitative measures
+[6, 7, 42]. However, these approaches sacrifice reliable visual assess-
+ment by substituting human judgment with static heuristics. Moreover,
+these heuristic-based metrics often fail to align with diverse analytical
+objectives, as they optimize for predefined mathematical properties
+rather than user-specific goals.
+Another direction attempted to leverage domain expertise through
+machine learning [1, 2, 29]. These approaches have achieved more
+intuitive TF design by incorporating established domain priors. How-
+ever, such priors constrain TF exploration from the full parameter
+space down to predefined knowledge. Additionally, expert knowledge
+varies significantly across different volume types, making these priors
+inherently volume-specific. These dual limitations fundamentally re-
+strict their ability to align with novel analytical objectives beyond their
+training scope.
+A third line of research has focused on simplifying the TF design
+process by enabling more intuitive user specification of analytical goals.
+Several methods allow users to specify their intentions through high-
+level inputs such as text or images, with the system handling the trans-
+lation to TF parameters [14, 21]. Recent explorations have integrated
+multimodal large language models (MLLMs) with visualization plat-
+forms to enable more natural interaction with visualization tools [20].
+While these approaches improve initial alignment between user intent
+and TF parameters, they frame TF design primarily as user -driven
+specification, thereby placing the burden of exploration entirely on
+users.
+Despite these advances, current approaches still fail to fully address
+the fundamental challenge of intuitive TF design. Despite their diverse
+strategies, current methods share a common approach: they attempt to
+replace or bypass the expert’s iterative exploration process. We believe
+that an intuitive TF design framework should not eliminate this process,
+but instead study and formalize the underlying exploration patterns.
+In this paper, we propose IntuiTF (Intuitive Transfer Function De-
+sign), a framework that mimics expert-driven exploration by model-
+ing the expert’s TF design process. Our core insight is to formulate
+the expert’s transfer function design process into a three-stage cycle:
+Trial-Insight-Replanning. This formalization captures how experts
+systematically generate diverse candidates, evaluate their quality and
+alignment with analytical goals, and strategically refine their search
+direction. IntuiTF realizes this formalization through a transfer function
+optimization approach comprising two core components: an evolution-
+driven explorer and a human-aligned evaluator. The explorer manages
+the Trial and Replanning phases using an evolutionary algorithm that
+encodes transfer functions into efficient genetic representations, gener-
+ates solutions through mutation and crossover operations, and selects
+high-quality, diverse candidates for subsequent iterations. The eval-
+uator employs a specialized MLLM-guided direct volume rendering
+assessment method that approximates human visual assessment, rank-
+ing candidate solutions based on both visualization quality and user
+intent alignment. We further implement an interactive transfer func-
+tion design system to demonstrate diverse applications through three
+case studies, and validate the effectiveness of each component through
+extensive quantitative and expert interviews.
+In summary, our primary contributions include:
+• A transfer function design framework that models and implements
+the expert’s iterative ’Trial-Insight-Replanning’ workflow.
+• An MLLM-guided evaluator for DVR quality assessment that pro-
+vides human-aligned feedback to guide TF design process.
+• A systematic analysis of diverse application cases demonstrating
+the effectiveness and adaptability of our approach across different
+visualization scenarios.
+2 RELATEDWORK
+Optimization-based Transfer Function Design.Early research has
+formalized transfer function design as a parameter optimization prob-
+lem [13]. By parameterizing transfer functions as piecewise linear
+functions [17] or Gaussian mixture models [18], the problem was trans-
+formed into a search task in high-dimensional parameter space through
+automatic or semi-automatic optimization methods. Global optimiza-
+tion methods such as evolutionary algorithms have been widely applied
+due to their capability in handling TF design. He et al. [13] imple-
+mented multiple stochastic algorithms including genetic algorithms,
+simulated annealing, and hill climbing for transfer function optimiza-
+tion. Wu et al. [41] used genetic algorithms to automatically generate
+transfer functions matching user intent.
+These methods primarily rely on optimization guidance from two
+types of quantitative metrics: statistical features of volume data [16,
+19, 23, 25, 37–39] or visual properties of rendered results [5, 6, 10–13,
+15, 24, 27, 31, 32]. However, the quality ceiling of these methods is
+fundamentally constrained by their analytical capabilities. Quantitative
+analysis cannot effectively simulate human visual analysis processes,
+resulting in significant gaps between optimization results based on
+these metrics and expert expectations. While user interaction can
+provide some degree of guidance, such interaction is itself limited by
+the expressive power of underlying metrics and cannot fundamentally
+solve the problem.
+Building on this foundation, our work leverages evolutionary algo-
+rithms for systematic exploration while replacing traditional quanti-
+tative metrics with MLLM-guided visual assessment specialized for
+DVR scenario.
+Domain Prior-based Transfer Function Design.To avoid requir-
+ing users to perform complex parameter space exploration, learning-
+based methods take on the exploration task by equipping models with
+prior design knowledge [1, 2, 28, 29, 34–36, 43]. Using various ma-
+chine learning techniques, these approaches train model on volume
+data paired with high-quality transfer functions, learning mappings
+from data features to transfer function parameters. Pan et al. leveraged
+neural rendering to create latent design spaces for transfer function
+exploration [29]. Recent advances have explored alternative repre-
+sentations that move beyond traditional transfer function paradigms.
+NLI4V olVis [1] extract and understand semantic components in volume
+renderings by turning volume into editable 3D Gaussian splatting rep-
+resentations. TexGS-V olVis [34] trains its volume scene representation
+based on multiple basic TFs that are manually designed.
+However, the performance of these methods heavily depend on
+the quality and coverage of training data. Due to the scarcity and
+scattered distribution of volumetric datasets, existing approaches can
+only generalize expert experience within individual volume data or
+limited data domains. When faced with out-of-distribution data or novel
+analysis requirements, the generalization capability of models becomes
+insufficient, resulting in unsatisfactory outcomes. The dependence on
+static prior knowledge fundamentally limits their application potential
+in open-ended exploration scenarios.
+Unlike these approaches, our method take advantage of the gen-
+eral visual reasoning capabilities of pre-trained MLLMs, enabling our
+method to generalize across volume datasets and analytical objectives
+without domain-specific training.
+Intent-driven Transfer Function Design.Another line of research
+focuses on simplifying the interaction cost of user exploration, enabling
+users to express design intent in more intuitive ways. These methods
+allow users to specify analysis objectives through high-level inputs such
+as natural language descriptions or example images [14,20,21,26], with
+the system responsible for converting these intuitive inputs into underly-
+ing transfer function parameters. Recent work by Jeong et al. presented
+a text-to-transfer function network to minimize design complexity [14].
+The development of multimodal large language models has further
+advanced the realization of such intuitive interaction approaches, with
+systems like ParaView-MCP [20] demonstrating how MLLMs can en-
+Trail 
+Insights
+
+Explorer 
+ A/one.denominator
+Iterative Optimization
+Replaning
+“Image 2 
+is better.” 
+/gid00018/gid00048/gid00028/gid00039/gid00036/gid00047/gid00052/gid00001/gid00002/gid00046/gid00043/gid00032/gid00030/gid00047/gid00046 
+1
+2
+Evaluator A/two.denominator
+/gid00022/gid00046/gid00032/gid00045/gid00001/gid00010/gid00041/gid00047/gid00032/gid00041/gid00047 
+Interaction B
+V olume 
+"A fish with
+red skull and 
+semi-opaque
+black meat."
+Visual Intent Text Intent 
+User Intent Visual specification 
+“transparent”
+User Intent 
++
+Result 
+Initialization Customization Refinement 
++
+/gid00187/gid00021 /gid00032/gid00051/gid00047/gid00193/gid00010/gid00040/gid00028/gid00034/gid00032/gid00188 
+E
+Interactive TF 
+Design System 
+MLLM
+TF Optimization 
+Approach 
+Fig. 2: Overview of our TF design framework IntuiTF . (A) Our transfer function optimization approach combines: (A1) an evolution-driven explorer
+following trial, Insights, and Replaning optimization process formulation that iteratively generates and refines TFs with replanning capabilities, and
+(A2) an MLLM-guided evaluator that assesses visualizations based on formal quality aspects and user intent. (B) Our interactive transfer function
+design system includes: a three-stage interaction process of initialization-customization-refinement, which enables users to express visualization
+intentions through text descriptions or reference graphs and gradually refine the results.
+able natural language and visual interaction with visualization tools
+through standardized interfaces.
+Although these methods lower interaction barriers, they still treat
+transfer function design as user-driven parameter specification. When
+facing ambiguous intent or unknown datasets, systems lack autonomous
+exploration capabilities, leaving cognitive burden entirely to users.
+Our approach combines intuitive intent specification with autonomous
+exploration, enabling systematic generation and evaluation of transfer
+function candidates that align with analytical goals while reducing
+manual exploration burden.
+3 INTUITF OVERVIEW
+Fig. 2 presents an overview of IntuiTF. We develop a novel framework
+that simulates the TF design process of human visualization experts. By
+implementing this framework, we enable users to gain insights based
+on automatically explored transfer functions, and express their design
+intentions through intuitive interactions.
+Fig. 2(A) illustrates our transfer function optimization approach’s
+architecture, which comprises two principal modules. The Explorer
+module (Fig. 2, A1) iteratively explores the TF parameter space to
+identify optimal solutions that fulfill the visualization goals. Inspired
+by how experts design TFs, our Explorer begins by exploring multiple
+trials from the current design state, making incremental adjustments to
+sample new possibilities in the design space. It then analyzes visual
+feedback from these trials to gain insights about which adjustments lead
+to improved results. Based on these insights, it dynamically replans its
+search trajectory, continuously refining its strategy through this iterative
+trial-replanning cycle. We implement this using a progressive evolution-
+ary algorithm that efficiently traverses the high-dimensional parameter
+space while avoiding local optima. The Evaluator module (Fig. 2, A2)
+provides critical visual feedback to guide the Explorer’s search pro-
+cess. It mimics how experts would assess visualization quality through
+evaluation aspects that consider both formal quality assessments and
+user-specified intents. The Evaluator’s ability to align with both human
+visual perception standards and specific user intentions is crucial for
+producing high-quality results that match user expectations.
+Leveraging this transfer function optimization approach, we design
+a interactive transfer function design system that enables intuitive TF
+design. Fig. 2 (B) illustrates our system’s three-stage interaction. The
+Initialization stage automatically generates diverse high-quality visu-
+alizations to establish a starting point (e.g., revealing major structures
+such as the skull and flesh of a fish). In the Customization stage, users
+can express their visualization preferences through dual modalities:
+textual intent using natural language descriptions or visual intent by
+providing reference images. The system then adapts the TF parameters
+to match these high-level intentions. During the Refinement stage, users
+can make targeted adjustments to specific features without disrupting
+the overall visual composition (e.g., clicking on the flesh and specifying
+“transparent” to better expose the skeleton).
+In the following sections, we elaborate on the details of our frame-
+work, IntuiTF. Sec. 4 presents our formulation of the expert transfer
+function design process and introduces our Explorer-Evaluator ap-
+proach, designed to leverage MLLMs for improving this process. Sec.
+5 details our interactive transfer function design system, including both
+the user interface and the interaction implementation. Sec. 6 illustrates
+the application of IntuiTF in various visualization scenarios through
+three case studies. Sec. 7 presents quantitative experiments that vali-
+date the efficiency of our approach. Finally, Sec. 8 reports on expert
+feedback through interviews.
+4 TRANSFERFUNCTIONOPTIMIZATIONAPPROACH
+4.1 TF Design Process Formulation
+To automate the transfer function design process, we first formalize
+human behavior during transfer function design. We begin by defining
+the fundamental elements of the transfer function design process. LetD
+denote the volumetric dataset, T represent the transfer function design
+space, and V be the visualization result space. A transfer function t∈T
+maps volume data values to optical properties, and the volume rendering
+process is formulated as: R:(D,T)→V . Transfer function design is
+an iterative optimization process that seeks an optimal transfer function
+t∗ ∈T , such that the corresponding visualization result v∗ =R(D,t ∗)
+best satisfies the user’s visual requirements.
+Inspired by research on the transfer function design process [30], we
+decompose the human transfer function design process into three key
+optimization steps: Trial, Insight, and Replanning.
+Trial.During the Trial step, designers make multiple small parame-
+ter adjustments to the current transfer function t0, generating a set of
+perturbed functions {˜tk}n
+k=1. These small adjustments help maintain
+existing visual features while gradually observing the visual changes,
+preventing the loss of valuable information.
+Insight.In the Insight step, designers analyze the visualization
+results corresponding to the perturbed transfer functions using a set
+of evaluation metrics M={µ 1,µ 2, ...,µm}. These metrics encom-
+pass multiple dimensions of visual quality assessment. By examining
+(2) Crossover  &  Mutation
+Height Width 
+Position Color 
+(1) Encode
+Color
+Position
+Width 
+Height
+(3) Selection
+Roulette wheel 
+Elite Selection 
+Fig. 3: Key components of our evolution-driven explorer. (1) Encoding:
+Transfer functions are represented as combinations of Gaussian primi-
+tives with parameters for height, width, position, and color. (2) Genetic
+operations: Customized crossover and mutation strategies enable effec-
+tive exploration of the parameter space. (3) Selection: A roulette wheel
+selection mechanism biases the evolutionary process toward higher-
+fitness solutions, strategically guiding the search toward optimal transfer
+functions.
+the relationships between parameter adjustments and visual outcomes,
+designers gain insights I=φ({( ˜tk,˜vk,µ(˜vk,v))} n
+k=1) about promising
+directions for further optimization.
+Replanning.Based on the acquired insights I, designers select
+potentially promising transfer functions from the trial results as starting
+points for the next iteration and formulate new parameter adjustment
+strategies accordingly. This Trial-Insight-Replanning cycle continues
+iteratively until a satisfactory visualization result is achieved.
+Based on this formulation, we now need to select an optimization
+approach that can effectively implement the Trial-Insight-Replanning
+cycle. After examining various algorithmic alternatives, we have iden-
+tified an evolutionary algorithm due to its natural correspondence with
+the Trial-Insight-Replanning cycle. The structural parallels between
+evolutionary algorithms and the human design process are remarkably
+strong [8]. First, mutation and crossover operations embody the Trial
+phase by generating diverse solutions. Second, fitness evaluation imple-
+ments the Insight phase by assessing solutions against multiple criteria.
+Finally, selection executes the Replanning phase by retaining fitter
+individuals for the next generation.
+Leveraging the evolutionary algorithm, we develop a system archi-
+tecture with two main modules: the Explorer (Fig. 2, A1) implements
+the Trial and Replanning phases through evolutionary operations cus-
+tomized for the transfer function design task; within this process, the
+Evaluator (Fig. 2, A2) performs the Insight phase through comprehen-
+sive quality assessment to inform selection decisions.
+4.2 Evolution-Driven Explorer
+Fig. 3 illustrates the key components of our evolution-driven explorer.
+Our implementation addresses three critical aspects: (1) an efficient
+genetic encoding of transfer functions that facilitates design space ex-
+ploration, (2) the mutation and crossover operations that implement
+the Trial phase by generating diverse candidate solutions, and (3) the
+selection operation that embodies the Replanning phase by preserving
+promising directions. Together, these components create an evolution-
+ary method specifically tailored to the transfer function optimization
+process.
+Transfer Function Representation.To parameterize transfer func-
+tions for evolutionary operations, we encode them using a parametric
+Gaussian mixture model (GMM), which offers both smooth transi-
+tions that align with human perception and efficient expressiveness
+with minimal parameters. Formally, we define our genetic repre-
+sentation as follows: each transfer function is encoded as a genome
+G={g 1,g 2, ...,gn}, where n represents the number of Gaussian com-
+ponents in the mixture model. A larger value of n enables finer feature
+discrimination within the volume data, as each Gaussian component
+typically corresponds to a distinct structural feature in the visualization.
+Each gene gi encapsulates a complete parameter set for a single Gaus-
+sian component, specifically: gi ={µ i,σ i,w i,c i}, where µi represents
+the mean (position in data value range), σi the variance (width of in-
+fluence), wi the weight (contribution strength), and ci the RGB color
+vector associated with this component. In our GMM-based transfer
+function, the opacity at any data value is calculated as the weighted
+sum of all Gaussian contributions at that position. The color at each
+data value is determined through linear interpolation between the color
+parameters of contributing Gaussian components.
+Mutation and Crossover.With the genetic representation estab-
+lished, we now focus on the Trial phase implementation through muta-
+tion and crossover operations. For crossover, we sequentially examine
+each Gaussian gene in a pair of parent solutions and exchange their
+attributes with a predetermined probability. This exchange can involve
+either a single attribute (color, position, Gaussian shape) or multiple
+attributes simultaneously, allowing for flexible genetic recombination.
+For mutation, each gene has a probability of undergoing one or more
+of the following transformations: (1) Height mutation modifies the
+weight parameter wi; (2) Width mutation adjusts the variance σi; (3)
+Position mutation shifts the mean µi; and (4) Color mutation alters
+the RGB vectorc i, with occasional recombination of the component’s
+own color channels. These mutation operations directly mirror the
+manual adjustments designers typically perform when creating transfer
+functions: vertical dragging to modify opacity contribution, horizontal
+dragging to reposition features, width adjustment to control feature
+boundaries, and color selection to enhance feature discrimination.
+Selection.We implement the selection process through a combina-
+tion of elitism and roulette wheel selection. Elitism ensures that the
+best-performing individuals from the current generation are preserved
+and passed on to the next generation, while roulette wheel selection
+introduces diversity by probabilistically selecting individuals based
+on their fitness scores. The crucial fitness evaluation that informs this
+selection process is performed by our MLLM-guided human-aligned
+Evaluator (detailed in Section 4.3), which employs comprehensive as-
+sessment of volume renderings to rank candidate solutions according
+to both general visualization quality criteria and specific user intent
+alignment.
+4.3 Human-Aligned Evaluator
+In the Insight step of transfer function design, human judgment is inher-
+ently qualitative rather than quantitative. Designers cannot definitively
+determine an “optimal transfer function” in absolute terms, but instead
+employ comparative assessments between alternatives. The qualitative
+nature of human evaluation makes purely quantitative metrics inad-
+equate for assessing transfer function quality. We need an evaluator
+that can make qualitative assessments that match how humans judge
+visualization results.
+To address this challenge, we turned to recent advances in artificial
+intelligence. MLLMs have demonstrated remarkable capabilities in
+image understanding and analysis, with perceptual abilities that align
+closely with human visual assessment patterns [3, 4, 40]. GPTEval3D
+[40] has established that these models can perform human-aligned
+analysis and evaluation of text-to-3D generations with high correlation
+to human judgments. The analysis of volume visualizations shares
+similarities with evaluating 3D rendered content, both involving the
+perceptual assessment of 3D structural relationships and their 2D visual
+representations.
+We therefore apply MLLMs to our visualization evaluation task,
+leveraging their demonstrated capabilities in human-aligned volume
+rendering assessment. As shown in Fig. 4, our evaluator provides the
+MLLM with three critical input components: (1) the pair of volume
+renderings to be compared, (2) evaluation aspects consisting of both
+formal quality aspects and user intent alignment criteria, and (3) user
+intent specifications that establish visualization goals through either
+natural language descriptions or reference images. Our evaluation
+process works by presenting the two volume renderings to the MLLM
+and prompting it to analyze them across multiple predefined aspects.
+The model assesses each evaluation aspect with respect to user intent,
+and determines which rendering performs better. These aspect-specific
+judgments are then combined through weighted averaging to derive an
+overall preference. Through this pairwise comparison process, we can
+obtain comparative judgments between transfer functions.
+Our evaluator leverages the perceptual capabilities of MLLMs
+User IntentsInstruction
+Analysis:
+1.  ... 
+2. ... 
+Answer:
+...
+Evaluation Aspects 
+Pair-wise Images 
++
+“Realistic anatomy, 
+full opaque white bone, 
+semi-opaque outlines” 
+Text Intent 
+Visual Intent 
+User intent Alignment 
+1. Text alignment 
+2. Image alignment 
+Quality assessment 
+1. Information richness 
+2. Feature discrimination 
+3. Color-content harmony 
+Our task here is the compare of two volume-rendered images, ... 
+We want to decide which one is better according to the 
+provided criteria. 
+you need to make a decision using these three options:
+1. Left (object 1) is better; 
+2. Right (object 2) is better; 
+3. Cannot decide. 
+or 
++
+Fig. 4: Overview of our MLLM-guided evaluator design. The evaluator takes three key components to make the comparative analysis: (1) A pair of
+images for the comparative analysis, (2) evaluation aspects that helps MLLM in making comprehensive assessment, and (3) user’s intents expressed
+through text or image.
+through two key components. First, we design specialized evalua-
+tion criteria that guide the model’s judgments to align with human
+perceptual preferences for volume visualization. Second, we develop a
+computational method to transform qualitative pairwise comparisons
+into quantitative fitness scores suitable for our evolutionary algorithm.
+Together, these components enable us to derive meaningful fitness
+metrics that effectively guide the optimization process.
+(1) Evaluation aspects.We summarized three formal quality aspects
+from previous works in transfer function evaluation [7,22]: information
+richness, feature discrimination, and color harmony. Information rich-
+ness ensures meaningful features are visible while suppressing noise
+and irrelevant elements. Feature discrimination enables the extraction
+of different structural features in the volumetric data. Color harmony
+ensures visualizations align with human aesthetic preferences. Addi-
+tionally, our evaluator assesses the alignment with user intent through
+two key dimensions: text intent and visual intent. For text intent align-
+ment, we instruct MLLMs to evaluate not only textual consistency with
+user requirements but also the overall visual quality of the rendered
+results. For visual intent alignment, we first require MLLMs to interpret
+user-provided reference images in terms of their structural and stylistic
+features (e.g., as in Fig. 4, where a foot rendering is interpreted as
+“bones depicted in realistic reddish-brown tones with semi-transparent
+soft tissue context”). The assessment then focuses on two crucial as-
+pects: color style matching and structural style matching. Color style
+matching evaluates how well the visualization adopts the color schemes
+from reference images. Structural style matching measures how effec-
+tively the visualization highlights similar anatomical or pathological
+structures as shown in reference images.
+(2) Fitness scores calculation.To integrate these qualitative com-
+parisons into our evolutionary algorithm, we need a numerical fitness
+measure. We adopt the Elo rating system [9], widely used in competi-
+tive chess and generative model evaluation [40]. Let σi ∈R denote the
+Elo score of the i-th transfer function in our population; the transfer
+function with higher scores indicates better performance in volume vi-
+sualizations. To begin the Elo matching process, each transfer function
+starts with an initial rating of 1600. We conduct a Swiss-system tourna-
+ment [33] consisting of log2(n) +2 rounds, where n is the population
+size. In each round, transfer functions with similar ratings are paired
+together while avoiding repeated matchups.
+After each pairwise comparison, we calculate the expected outcome
+E based on current ratings, representing the probability that transfer
+function i produces a better visualization than transfer function j, as
+shown in Eq. 1. We then compute the rating adjustment ∆ using the
+rating adjustment factor K=32 and the actual outcome S (1 for win, 0
+for loss), as shown in Eq. 2. The winner gains ∆ points while the loser
+loses an equivalent amount, with larger adjustments occurring when
+results contradict expectations based on current ratings.
+E=Pr(“ibetter thanj”) = ( 1
+1+10 (σ j−σi)/400 )−1 (1)
+∆=K·(S−E)(2)
+Ultimately, the Elo rating transforms the evaluator’s pairwise compar-
+isons into individual ratings for each transfer function. However, using
+raw Elo ratings directly as fitness scores for roulette wheel selection
+would create disproportionate selection probabilities. A critical issue
+is that Elo rating differences remain relatively constant throughout the
+evolutionary process, while the actual visualization quality distribution
+changes significantly. In early iterations, we need broad selection to
+avoid local optima; in later iterations, we should favor superior results
+to preserve beneficial characteristics. Raw Elo ratings don’t adapt to
+this changing landscape, potentially hindering optimization efficiency.
+Therefore, we convert these Elo ratings into appropriate fitness
+scores by scaling up the differences as iterations progress. We first
+translate Elo ratings into rank information, then calculate the fitness
+for each transfer function as (n−rank+1) current_pressure, where n is
+the population size. The parameter current_pressure controls the selec-
+tion differential between high and low-ranked transfer functions and
+varies dynamically with iteration rounds. During early iterations, we
+maintain a low selection pressure, creating minimal fitness differences
+between the best and worst transfer functions. As iterations progress,
+we gradually increase the selection pressure, widening the fitness gap
+between high and low-ranked functions. We formulate the current pres-
+sure as min_pressure+ (max_pressure−min_pressure)·(progress) k,
+where progress=min(1.0,current_gen/max_gen) . The parameter k
+controls how quickly this transition occurs, with larger values delaying
+the pressure increase until later iterations. In our implementation, we
+set min_pressure=1.2, max_pressure=4.0, and k=2.0.
+5 INTERACTIVETRANSFERFUNCTIONDESIGNSYSTEM
+In this section, we demonstrate how our practical visualization system
+integrates our transfer function design approach (Fig. 2, A1, A2) into
+our system’s three-stage interaction (Fig. 2, B). We first present the
+interface design that enables users to effectively communicate their
+design intents and interact with the generated visualizations. Then, we
+describe how our approach is configured to support each stage of the
+interaction.
+5.1 User Interface Details
+Fig.5 illustrates the user interface of our system, which supports our
+three-stage interaction paradigm through five integrated components:
+A
+history view,
+B recommendation gallery view,
+C volume interaction
+view,
+D feature selection view, and
+E query view.
+The history view
+A maintains a record of visualization results gen-
+erated during the automatic exploration process. This gallery enables
+users to track the explorer’s search and evolution process, as well
+as return to previous customization points for alternative exploration
+directions.
+A
+B C D
+E
+Exploration Customization Reﬁnement 
+ Colorful Tooth 
+Fig. 5: The interface of the interactive transfer function design system.
+The recommendation gallery view
+B presents the top-ranked visual-
+ization results from the current exploration iteration. Users can browse,
+compare, and select promising options for further refinement.
+The volume interaction view
+C functions as the primary visualiza-
+tion workspace, supporting standard rotation, panning, and zooming
+operations to examine the rendered volume. It also enables direct fea-
+ture selection through clicking operations that automatically segment
+and highlight selected components.
+The feature selection view
+D displays individual volumetric fea-
+tures as separate entities, decomposing complex structures into distinct
+components. When users select specific features, either through direct
+clicking in the volume view
+C or by choosing from this component,
+selected features are visually highlighted to confirm user intent and
+prevent miscommunication.
+Finally, the query view
+E enables multimodal specification of visu-
+alization goals through natural language and visual inputs. Users can
+articulate preferences textually (“render the skull in semi-transparent
+red”) or upload reference images demonstrating desired rendering
+styles. The system interprets both input types alongside selected fea-
+tures to create comprehensive multimodal specifications.
+5.2 Interaction Implementations
+In this chapter, we examine how our technical approach adapts to serve
+users across the three interaction stages previously outlined in Fig. 2(B).
+We implement stage-specific optimizations to address the varying user
+needs during exploration, customization, and refinement.
+Initialization. The goal here is to autonomously generate diverse,
+high-quality visualizations. To achieve this, the evaluator focuses
+exclusively on formal quality metrics, while the evolutionary algorithm
+prioritizes search breadth. We implement relatively high crossover and
+mutation rates that gradually decrease across iterations. This allows
+transfer functions to converge toward effective solutions.
+Customization. Building on the high-quality visualizations estab-
+lished during exploration, this stage aims to further explore the transfer
+function space to meet user requirements. Accordingly, crossover and
+mutation rates are increased again to broaden the search. Meanwhile,
+mutation rates for the Gaussian position parameter are reduced to pre-
+serve the feature structures identified during exploration.
+Refinement. The final stage focuses on enabling fine-grained, local
+adjustments. To allow users to specify which part should be modified,
+we enable feature selection through direct interaction with the rendering:
+when a user clicks on a region of interest, the system identifies all
+visible features covering that position and and selects the one with
+the smallest projected area. During subsequent optimization, only the
+Gaussian components of selected features continue to evolve, while
+those corresponding to other features remain frozen.
+Reference Consistent Target
+Fig. 6: Image-guided TF design for consistent visualization. Using a
+rendering from a foot volume as a reference, our system generalizes the
+visualization standard to other anatomical datasets (chest and head).
+6 CASESTUDIES
+We demonstrate the versatility and utility of our approach through three
+detailed case studies that collectively showcase our system’s capabil-
+ities across various visualization needs. These cases illustrates how
+our system enables intuitive transfer function exploration and design
+through simple natural language descriptions or reference images.
+6.1 Image-Guided TF Design for Consistent Medical Visu-
+alization
+This case study demonstrates how our image-guided transfer function
+design enables convenient deployment of consistent visualization stan-
+dards across different anatomical datasets (Fig. 6). In medical imaging,
+radiologists often need to analyze scans obtained from diverse sources,
+such as different devices or patients. However, variations in individual
+anatomy and scanning parameters introduce distributional shifts, mak-
+ing it difficult for a transfer function carefully designed for one scan to
+achieve the same visual effect when directly applied to another. Our
+approach addresses this issue by ensuring that all datasets are visualized
+under a unified standard.
+In this case study, a radiologist first used our system to design a
+satisfactory visualization scheme for a left foot CT dataset. This scheme
+clearly displayed different tissue types including bones, muscles, and
+skin, and the radiologist decided to use it as the visualization standard
+for further analyses. Subsequently, the radiologist acquired two new
+CT datasets, which our system’s automatic exploration identified as
+chest and head volumes respectively.
+The radiologist aimed to apply the validated visualization standard to
+these two new target datasets to achieve visual consistency. Therefore,
+the user input the previous left foot rendering as the reference image
+to the system. The system subsequently generated multiple candidate
+transfer functions for both the chest and head datasets. The user selects
+the result of interest, and confirmed the outcomes through rotation
+and scaling in the volume interaction view (Fig. 5,
+C ). The results
+demonstrated consistent visual effects in all structural elements across
+different datasets: all volume data bones (foot bones, ribs, and skull
+bones) displayed identical opacity and color tones, while muscle and
+skin tissues maintained semi-transparent effects. By successfully de-
+ploying consistent visualization standards across different anatomical
+regions, the radiologist could rapidly analyze chest and head structures
+using familiar visual cues within a unified visual framework.
+This cross-data-distribution visual consistency not only reduces cog-
+nitive load when switching between different datasets, but also enhances
+standardization and reproducibility in volume data visualization. (F),
+(G) in Fig. 1 further demonstrate our image guidance capability in
+reproduction, where we used images from other papers as visual stan-
+dards to guide volume data visualization. Even without knowledge of
+the original rendering parameters (incl. TF, camera poses), our ren-
+dering results achieve consistent visual standards with the reference
+images, accomplishing feature-level alignment.
+6.2 Interactive TF Exploration and Customization
+Our second case study demonstrates how our interactive system facili-
+tate text-guided visualization design for a botanical volume data (Fig.
+7).
+V olume
+(A)
+"A potted tree 
+with brown pot, 
+silver branch
+and golden leaves."
+(B)
+"I want the 
+pot to be 
+transparent.  "
+(C)
+Fig. 7: The interactive transfer function design process for the first case in Sec. 6. The user (A) develops understanding of the volume through
+initialization results, (B) customizes the visualization using natural language commands, and (C) refines the final rendering by selecting and
+implementing specific modifications.
+During the initial exploration phase using the feature selection view
+(Fig. 5,
+D ), the user discovered that the dataset represented a detailed
+potted plant model with distinct structural components. After identi-
+fying the pot, branches, and leaves, the user wanted to visualize these
+elements with clear visual differentiation.
+The user formulated their visualization intent through natural lan-
+guage: “A potted tree with brown pot, silver branch and golden leaves.”
+This prompted the system to generate several candidate visualizations
+displayed in the recommendation gallery view (Fig. 5,
+B ). While
+reviewing these options, the user gained a clearer understanding of the
+dataset’s structure but noticed a significant insight—the completely
+opaque pot was concealing potentially important root structures within.
+Based on this discovery, the user decided to refine the visualization
+to expose these hidden internal features. Using the volume interaction
+view (Fig. 5,
+C ), they specifically selected the pot region by simply
+clicking and requested to make it “transparent.” This targeted modifica-
+tion revealed previously obscured root structures while preserving the
+distinctive appearance of the branches and leaves.
+The resulting visualization offered new insights into how the root
+system connected with the branches within the pot—spatial relation-
+ships that weren’t visible in the previous rendering. The user could now
+observe the complete plant structure from root to leaf, providing a com-
+prehensive understanding of the model’s internal organization. Satisfied
+with how this visualization revealed both the component differentiation
+and their interconnections, the user saved the transfer function and final
+rendering for future analysis.
+6.3 Sketch-based TF Design for Visual Intent Expression
+Our third case study demonstrates how non-expert users can effectively
+customize medical volume visualization through intuitive sketch-based
+interaction. This case involves a non-medical user who obtained per-
+sonal dental CT data and sought to understand tooth structure through
+our visualization system (Fig. 1, (H)).
+The user began with CT scan data of their tooth. During the ini-
+tial exploration phase, our system automatically analyzed the volume
+data and generated several candidate transfer functions. The user re-
+viewed these system-recommended renderings and identified the tooth
+structure, observing the crown, root, and other major components.
+The user sought to enhance visual contrast by applying different col-
+ors to distinct tooth regions. Lacking precise anatomical terminology,
+the user could not verbally articulate these specific regions. Instead of
+using text input, the user sketched directly on the rendering, marking
+the crown top in red, the crown middle in yellow, and the root in blue.
+The system received this sketched image and interpreted it as "red
+crown, yellow dentin, blue root" then optimized the transfer function
+accordingly. The user found the resulting color differentiation improved
+structural detail examination and adopted this rendering configuration
+for subsequent dental analysis.
+7 EXPERIMENTS ANDRESULTS
+This section presents both the design and outcomes of two controlled
+experiments evaluating our system. First, we validate our MLLM-
+guided evaluator by comparing its assessments with expert opinions.
+Second, we analyze the influence of evolutionary algorithm parameters
+on transfer function optimization performance, identifying optimal
+parameter configurations for different computational constraints. Last,
+we discuss the computational cost of the entire process.
+7.1 Human-Aligned Evaluator Evaluation
+To systematically assess the reliability of our automatic evaluator, we de-
+signed a human-machine comparison experiment using medical volume
+data. The medical domain was selected because of its well-established
+quality assessment criteria and the availability of domain experts. Four
+representative medical volume datasets: feet, head, chest, and tooth,
+were used as test cases. For each volume dataset, we prepared 20
+rendered images with quality uniformly distributed from high to low.
+These images were paired to form 190 comparison samples. We re-
+cruited 28 medical domain experts through online platforms, all of
+whom were either practicing physicians or medical students in clinical
+training. Each participant was instructed to compare all 190 image pairs
+and select their preferred image in each pair, with the option to declare
+a tie when differences were negligible. All participants completed the
+assessment within 30 minutes and received approximately $7 USD as
+compensation. To establish ground truth labels from multiple expert
+annotations, we applied majority voting: for each image pair, the pref-
+erence selected by the majority of experts was taken as the consensus
+judgment.
+Our algorithmic evaluation methods were subjected to identical
+pair-wise comparison tasks to enable direct comparison with human
+judgments. To evaluate the consistency between our method and human
+judgments, we adopt the evaluation framework proposed by GPTE-
+val3D [40]. For each comparison task, we model both human and
+algorithmic evaluations as Bernoulli distributions, with probabilities qi
+(human) andp i (our method) of selecting the first image. We quantify
+the agreement score using 1
+N ∑N
+i=1 piqi + (1−p i)(1−q i). This metric
+yields values in the range [0,1], where 1 indicates perfect agreement
+(both consistently prefer or reject the same renders) and 0 indicates
+complete disagreement. Higher values indicate stronger consistency
+between human and algorithmic preferences.
+Within this evaluation framework, we conducted two complementary
+experiments to comprehensively validate the robustness of our MLLM-
+guided evaluator. The first experiment examines cross-dataset and
+cross-model generalizability, while the second validates our designed
+evaluation aspects.
+Cross-dataset and cross-model analysis.Table 1 compares the
+performance of our MLLM-guided evaluator (using both GPT-4o and
+Gemini-2.0 Flash) against the information entropy baseline across four
+anatomical datasets. The results reveal significant variability in infor-
+mation entropy’s performance across different datasets: it achieves
+reasonable agreement scores for some datasets (e.g., 0.66 for CHEST)
+but performs poorly on others (e.g., 0.36 for FEET). This inconsistency
+suggests that traditional quantitative metrics struggle to adapt to vary-
+ing dataset complexities and structural characteristics. In contrast, our
+MLLM-guided evaluators demonstrate consistently superior and stable
+performance across all datasets. The GPT-4o version achieves agree-
+ment scores ranging from 0.77 to 0.85, while the Gemini-2.0 Flash
+version maintains scores between 0.70 to 0.76. Notably, both MLLM
+variants significantly outperform the information entropy baseline on
+every dataset, with improvements ranging from 0.09 to 0.41 points.
+These results demonstrate two key advantages of our approach: (1)
+our evaluator consistently outperforms traditional quantitative metrics
+0 50 0 50 0 50 0 50 
+Rankings 
+Iterations
+(A) 
+40 
+80 
+120
+160
+200
+0 50 
+50 
+100
+150
+200
+50 
+100
+150
+200
+50 
+100
+150
+200
+50 
+100
+150
+200
+5
+10 
+15 
+20 
+10 25 10050 200Population:
+5
+10 
+15 
+20 
+5
+10 
+15 
+20 
+5
+10 
+15 
+20 
+5
+10 
+15 
+20 
+(B)
+Rankings 
+Iterations Iterations Iterations Iterations 
+10 25 50 100 200 
+Population Size: 
+LLM Cost: 
+1500 5000 15000 35000 75000 
+Fig. 8: Analysis of evolutionary algorithm parameters on transfer function optimization. (A) Average rankings over iterations for different population
+sizes (10-200), showing that larger populations achieve more stable improvements with continued iterations while smaller populations show early
+rapid gains but unstable convergence. (B) Comparison of optimization effectiveness across different computational budgets (measured by LLM API
+calls), demonstrating that medium-small populations (25-50) perform better under limited resources, while larger populations (100-200) achieve
+superior results when computational resources are abundant.
+Table 1: Performance improvement of our evaluator over GPT -4o and
+Gemini-2.0 Flash across anatomical datasets.
+Datasets IntuiTF
+(GPT-4o)
+IntuiTF
+(Gemini-2.0
+Flash)
+Information
+Entropy
+(baseline)
+HEAD 0.7711 0.7026 0.5346
+CHEST 0.8480 0.7573 0.6604
+FEET 0.7868 0.7211 0.3580
+TEETH 0.7661 0.7515 0.4933
+across different datasets, demonstrating strong generalization capability,
+and (2) our evaluator effectively generalizes across different state-of-
+the-art multimodal models, confirming the robustness and transferabil-
+ity of our design. The consistent performance across both MLLMs and
+all datasets indicates that our evaluator provides more comprehensive
+and human-aligned assessment for direct volume rendering quality.
+Evaluation aspect validation.To further validate the effectiveness
+of our designed evaluation aspects, we conducted an analysis across the
+three quality aspects used in our evaluator: information richness (IR),
+feature discrimination (FD), and color-content harmony (CH). Table 2
+shows agreement scores between expert evaluations and our evaluator
+implemented with different MLLM backends (GPT-4o and Gemini-2.0
+Flash) for each individual aspect, with the rightmost column presenting
+the combined agreement when all three aspects are evaluated together.
+All scores are averaged across our four volumetric datasets. The find-
+ings indicate that information richness, feature discrimination, and
+color-content harmony achieved reasonable agreement scores, suggest-
+ing these aspects align well with human visual perception in medical
+volume rendering contexts. Moreover, both MLLM-guided evalua-
+tors (GPT-4o and Gemini-2.0 Flash) performed consistently well, with
+GPT-4o demonstrating slightly superior performance.
+Table 2: Agreement scores of our evaluator equipped with two widely
+used MLLMs, i.e. GPT -4o and Gemini-2.0 Flash, on medical volume ren-
+dering dimensions (higher indicates better performance). We measure
+the agreement score across different visual quality aspects: information
+richness (IR), feature discrimination (FD), and color-content harmony
+(CH). The IR&FD&CH column represents agreement when all three as-
+pects are considered jointly in the assessment.
+Models Aspects
+IR FD CH IR&FD&CH
+GPT-4o 0.7872 0.7930 0.7192 0.7804
+Gemini-2.0 Flash 0.7413 0.7331 0.6482 0.7419
+7.2 Evolution-Driven Explorer Evaluation
+In this experiment, we employed the three aspects validated in Sec.
+7.1 as evaluation criteria to analyze how two critical evolutionary algo-
+rithm parameters, population size and iteration count, influence transfer
+function optimization performance. Since our MLLM evaluator uses
+comparative assessment rather than generating absolute quantitative
+scores, we utilize the Elo rating method described in Sec. 4.3 for
+evaluation. To compare the impact of different hyperparameters on
+optimization results, we follow this process: For each hyperparameter
+configuration, we select the top 10 individuals from its final population
+as quality representatives. We then combine all these representatives
+across different configurations into a collective pool for comprehensive
+comparison. Using our Elo rating method, we calculate ratings and
+rankings for each individual in this pool. Finally, we assess the quality
+of each configuration by computing the average ranking of its represen-
+tatives, with lower average rankings indicating superior optimization
+outcomes.
+Fig. 8(A) illustrates the relationship between iteration count and
+average ranking across five different population sizes (10, 25, 50, 100,
+and 200). Our observations reveal distinct patterns: small populations
+(10 and 25) improve rapidly in early stages but converge soon after with
+unstable rankings, medium populations (50) show significant improve-
+ment before stabilizing around 30 iterations, and large populations (100
+and 200) continue to improve even after 50 iterations with steadily
+decreasing average rankings.
+To further analyze computational efficiency across configurations,
+we compared different population sizes with similar MLLM api call
+budgets. Considering the nlog 2(n) complexity of Elo rating calcu-
+lations, different population sizes require different computational re-
+sources per iteration. (e.g., one iteration’s API budget with a pop-
+ulation of 200 is similar to 50 iterations with a population of 10.).
+Using the computational cost of 50 iterations for each population size
+as benchmarks, we selected equivalent resource nodes ranging from
+10×50×log 2(10) to 200×50×log 2(200) for comparison. Fig. 8
+(B) demonstrates that under limited computational resources, medium-
+small populations ( 25-50 individuals) obtains the best optimization
+results; however, as computational resources increase, larger popula-
+tions progressively demonstrate quality advantages, with ranking curves
+showing a completely downward trend at the maximum resource node.
+This indicates that abundant resources enable larger populations to
+consistently produce higher-quality results.
+Based on this analysis, we propose the following practical optimiza-
+tion guidelines: under constrained computational resources, medium-
+small populations (25-50 individuals) with moderate iterations (20-30)
+provide the most efficient improvements; with abundant resources,
+larger populations (100-200 individuals) can achieve continuous qual-
+ity enhancements.
+7.3 Computational Cost Analysis
+Our method’s computational procedure consists of three main com-
+ponents: (1) volume rendering for each candidate, (2) crossover &
+mutation operations (Sec. 4.2), and (3) fitness evaluation (Sec. 4.3).
+Both rendering and crossover & mutation operations are fully paral-
+lelized, resulting in constant-time overhead ofO(1)per iteration.
+The dominant cost arises from fitness evaluation, which requires
+querying a large language model to compute fitness scores. According
+to the Elo rating strategy (Sec. 4.3), each individual participates in
+log2(m) +2 comparison rounds, where m represents the population
+size. Since all comparisons within a round execute in parallel, the
+effective cost per iteration is (log2(m) +2)·T , where T denotes the
+average API response time (treated as a constant). Consequently, the
+total runtime over n iterations is about nlog 2 m·T , corresponding to a
+time complexity ofO(nlog 2 m).
+Empirical observations show that each iteration takes approximately
+90 seconds for population of 50, with most time attributed to external
+API communication rather than local computation. The cost for one
+round of LLM API calls is approximately $0.23 USD using Gemini 2.0
+Flash as an example. In practice, the transfer function quality becomes
+acceptable within 6 iterations and stabilizes around 10-15 iterations.
+While the current computational overhead is manageable for practical
+applications, future improvements could leverage faster APIs or more
+efficient model architectures to reduce both time and cost.
+8 EXPERTINTERVIEWS
+We conducted a set of expert interviews to obtain qualitative feedback
+on the usability, potential, and limitations of IntuiTF. We recruited four
+domain experts (E1–E4) from local universities and industry. E1 and E2
+are researchers in scientific visualization, E3 is a researcher in computer
+vision and large language models, and E4 is a professional physician
+from a local hospital. At the beginning of each session, we introduced
+the background and demonstrated how to use the system. Experts were
+then asked to freely explore different volumetric datasets with IntuiTF.
+After the exploration phase, we conducted semi-structured interviews
+focusing on three aspects: (1) overall impressions of the system, (2)
+perceived strengths and limitations, and (3) possible future directions.
+All experts expressed generally positive impressions of the system,
+agreeing that IntuiTF produces high-quality results that are both visually
+compelling and informative. E3 highlighted that the system is simple
+and accessible even for non-specialists.
+Several experts emphasized specific strengths of the system. E2
+noted that the initial renderings generated by IntuiTF clearly conveyed
+volumetric structures, and that subsequent customizations aligned well
+with the given visualization intents. E1 pointed out that designing
+transfer functions is often difficult to articulate in words, and reckoned
+the ability to use reference images as a design language is highly
+valuable.
+Experts considered the image-guided transfer function design partic-
+ularly beneficial in real-world scenarios. E4 specifically highlighted this
+capability’s value in medical volume visualization, where consistent
+transfer function design across structurally similar datasets facilitates
+comparative analysis (see Sec 6.1).
+Experts also identified several areas for improvement. First, the trans-
+fer function optimization still requires considerable waiting time. E3
+suggested that the system could benefit from incorporating prior knowl-
+edge from exploring similar volumetric datasets. Second, E2 noted
+that for abstract datasets lacking semantic information (e.g., simulation
+data), both textual and image-based descriptions struggle to capture
+visualization requirements effectively. Users can only describe color
+preferences or provide stylistic reference images, making it challenging
+to achieve complete alignment with their visualization needs.
+9 DISCUSSION
+In this paper, we propose a transfer function optimization approach that
+bridges the semantic gap between high-level user intents and low-level
+transfer function parameters. Here, we discuss some future directions
+for future research to enhance our approach.
+Knowledge distillation of exploration results.While our current
+approach demonstrates effectiveness in bridging semantic intents with
+rendering parameters, its reliance on multiple MLLM API calls in-
+troduces additional computational costs. A promising direction for
+addressing this limitation is to distill knowledge from successful ex-
+ploration results into a specialized generative model for volume ren-
+dering. Such a model would learn from a curated dataset of semantic
+descriptions paired with their corresponding optimized transfer func-
+tions, effectively capturing the underlying mapping patterns discovered
+through our framework. Beyond computational efficiency, this distil-
+lation process could potentially reveal interpretable patterns in how
+semantic concepts map to rendering parameters, providing insights
+into the relationship between natural language descriptions and effec-
+tive visualization strategies. The distilled model could also enable
+more nuanced parameter generation by learning from the variations
+in transfer functions that achieve similar semantic goals across dif-
+ferent datasets. This would create a more scalable and responsive
+system while maintaining the semantic understanding capabilities of
+the original approach.
+Incorporating image generation models for post-processing re-
+finement.Leveraging image generation models could enhance ren-
+dered results through sophisticated post-processing refinements such
+as contrast improvement, noise reduction, or stylization while preserv-
+ing structural information. By conditioning on both volume rendering
+output and semantic descriptions, this integration could achieve more
+coherent results that better match domain experts’ mental models and
+enable iterative refinement through natural language feedback.
+10 CONCLUSION
+We propose a framework, IntuiTF, an intuitve transfer function design
+framework. We formulate the expert design process into "Trail-Insight-
+Replanning" cycle, and implement the cycle through an evolution-
+driven explorer and an MLLM-guided human-aligned evaluator. Based
+on this approach, we further develop an interactive transfer function
+design system and use three case studies to demonstrate various ap-
+plications of our system. Besides, we show the effectiveness of our
+approach through extensive experiments.
+This work illustrates how MLLMs can serve as perceptual eval-
+uators in transfer function design. We believe this framework
+opens promising avenues for future research in scientific visualiza-
+tion.
+REFERENCES
+[1] K. Ai, K. Tang, and C. Wang. Nli4volvis: Natural language interaction
+for volume visualization via llm multi-agents and editable 3d gaussian
+splatting.arXiv preprint arXiv:2507.12621, 2025. doi: 10.48550/arXiv.
+2507.12621 2
+[2] M. Berger, J. Li, and J. A. Levine. A Generative Model for V olume
+Rendering.IEEE Transactions on Visualization and Computer Graphics,
+25(4):1636–1650, 2019. doi: 10.1109/TVCG.2018.2816059 2
+[3] D. Chen, R. Chen, S. Zhang, Y . Wang, Y . Liu, H. Zhou, Q. Zhang, Y . Wan,
+P. Zhou, and L. Sun. MLLM-as-a-Judge: Assessing Multimodal LLM-as-
+a-Judge with Vision-Language Benchmark. InForty-first International
+Conference on Machine Learning, 2024. doi: 10.48550/arXiv.2402.04788
+4
+[4] N. Chen, Y . Zhang, J. Xu, K. Ren, and Y . Yang. VisEval: A Benchmark
+for Data Visualization in the Era of Large Language Models.IEEE
+Transactions on Visualization and Computer Graphics, 31(1):1301–1311,
+2025. doi: 10.1109/TVCG.2024.3456320 4
+[5] C. Correa and K.-L. Ma. Size-based Transfer Functions: A New V olume
+Exploration Technique.IEEE Transactions on Visualization and Computer
+Graphics, 14(6):1380–1387, 2008. doi: 10.1109/TVCG.2008.162 2
+[6] C. Correa and K.-L. Ma. Visibility Histograms and Visibility-Driven
+Transfer Functions.IEEE Transactions on Visualization and Computer
+Graphics, 17(2):192–204, 2011. doi: 10.1109/TVCG.2010.35 2
+[7] C. D. Correa and K.-L. Ma. Visibility-driven transfer functions. In2009
+IEEE Pacific Visualization Symposium, pp. 177–184, 2009. doi: 10.1109/
+PACIFICVIS.2009.4906854 2, 5
+[8] A. Dietrich and H. Haider. Human creativity, evolutionary algorithms, and
+predictive representations: The mechanics of thought trials.Psychonomic
+bulletin & review, 22:897–915, 2015. doi: 10.3758/s13423-014-0743-x 4
+[9] A. E. Elo and S. Sloan. The rating of chessplayers: Past and present.(No
+Title), 1978. 5
+[10] S. Fang, T. Biddlecome, and M. Tuceryan. Image-based transfer function
+design for data exploration in volume visualization. InProceedings of
+IEEE Visualization, pp. 319–326. Piscataway, 1998. doi: 10.1109/VISUAL
+.1998.745319 2
+[11] H. Guo, W. Li, and X. Yuan. Transfer Function Map. InProceedings of the
+IEEE Pacific Visualization Symposium, pp. 262–266. IEEE, Piscataway,
+2014. doi: 10.1109/PacificVis.2014.24 2
+[12] H. Guo, N. Mao, and X. Yuan. WYSIWYG (What You See is What
+You Get) V olume Visualization.IEEE Transactions on Visualization and
+Computer Graphics, 17(12):2106–2114, 2011. doi: 10.1109/TVCG.2011.
+261 2
+[13] T. He, L. Hong, A. Kaufman, and H. Pfister. Generation of transfer
+functions with stochastic search techniques. InProceedings of the IEEE
+Visualization, pp. 227–234. IEEE, Piscataway. doi: 10.1109/VISUAL.
+1996.568113 2
+[14] S. Jeong, J. Li, C. R. Johnson, S. Liu, and M. Berger. Text-based transfer
+function design for semantic volume rendering. In2024 IEEE Visualization
+and Visual Analytics (VIS), pp. 196–200. IEEE, 2024. doi: 10.1109/
+VIS55277.2024.00047 2
+[15] D. Jönsson, M. Falk, and A. Ynnerman. Intuitive Exploration of V olumet-
+ric Data Using Dynamic Galleries.IEEE Transactions on Visualization
+and Computer Graphics, 22(1):896–905, 2016. doi: 10.1109/TVCG.2015.
+2467294 2
+[16] G. Kindlmann. Semi-automatic generation of transfer functions for direct
+volume rendering. Master’s thesis, Cornell University, USA, 1999. doi:
+10.1109/SVV.1998.729588 2
+[17] J. Kniss, G. Kindlmann, and C. Hansen. Multidimensional transfer func-
+tions for interactive volume rendering.IEEE Transactions on Visualization
+and Computer Graphics, 8(3):270–285, 2002. doi: 10.1109/TVCG.2002.
+1021579 2
+[18] J. Kniss, S. premoze, M. Ikits, A. Lefohn, C. Hansen, and E. Praun. Gaus-
+sian transfer functions for multi-field volume visualization. InProceedings
+of the IEEE Visualization, pp. 497–504, 2003. doi: 10.1109/VISUAL.2003
+.1250412 2
+[19] J. Kniss, R. Van Uitert, A. Stephens, G.-S. Li, T. Tasdizen, and C. Hansen.
+Statistically quantitative volume visualization. InProceedings of the
+IEEE Visualization, pp. 287–294. IEEE, Piscataway, 2005. doi: 10.1109/
+VISUAL.2005.1532807 2
+[20] S. Liu, H. Miao, and P.-T. Bremer. Paraview-mcp: An autonomous
+visualization agent with direct tool use.arXiv preprint arXiv:2505.07064,
+2025. doi: 10.48550/arXiv.2505.07064 2
+[21] S. Liu, H. Miao, Z. Li, M. Olson, V . Pascucci, and P.-T. Bremer. A V A:
+Towards Autonomous Visualization Agents through Visual Perception-
+Driven Decision-Making. InComputer Graphics Forum, vol. 43, p.
+e15093. Wiley Online Library, 2024. 2
+[22] P. Ljung, J. Krüger, E. Groller, M. Hadwiger, C. D. Hansen, and A. Ynner-
+man. State of the Art in Transfer Functions for Direct V olume Rendering.
+InComputer Graphics Forum, vol. 35, pp. 669–691. Wiley-Blackwell,
+New Jersey, 2016. doi: 10.1111/cgf.12934 1, 5
+[23] C. Lundstrom, P. Ljung, and A. Ynnerman. Local Histograms for Design
+of Transfer Functions in Direct V olume Rendering.IEEE Transactions on
+Visualization and Computer Graphics, 12(6):1570–1579, 2006. doi: 10.
+1109/TVCG.2006.100 2
+[24] S. Luo, S. Maji, and J. Dingliana. Intuitive transfer function editing using
+relative visibility histograms. 2018. 2
+[25] R. Maciejewski, I. Woo, W. Chen, and D. Ebert. Structuring Feature Space:
+A Non-Parametric Method for V olumetric Transfer Function Generation.
+IEEE Transactions on Visualization and Computer Graphics, 15(6):1473–
+1480, 2009. doi: 10.1109/TVCG.2009.185 2
+[26] T. Mallick, O. Yildiz, D. Lenz, and T. Peterka. Chatvis: Automating scien-
+tific visualization with a large language model. InSC24-W: Workshops
+of the International Conference for High Performance Computing, Net-
+working, Storage and Analysis, pp. 49–55, 2024. doi: 10.1109/SCW63240
+.2024.00014 2
+[27] J. Marks, B. Andalman, P. A. Beardsley, W. Freeman, S. Gibson, J. Hod-
+gins, T. Kang, B. Mirtich, H. Pfister, W. Ruml, et al. Design galleries: A
+general approach to setting parameters for computer graphics and anima-
+tion. InProceedings of the 24th annual conference on Computer graphics
+and Interactive Techniques, pp. 389–400. ACM, New York, 1997. doi: 10.
+1145/258734.258887 2
+[28] N. Nguyen, C. Bohak, D. Engel, P. Mindek, O. Strnad, P. Wonka, S. Li,
+T. Ropinski, and I. Viola. Finding Nano- \" Otzi: Semi-Supervised
+V olume Visualization for Cryo-Electron Tomography.arXiv preprint
+arXiv:2104.01554, 2021. 2
+[29] B. Pan, J. Lu, H. Li, W. Chen, Y . Wang, M. Zhu, C. Yu, and W. Chen.
+Differentiable Design Galleries: A Differentiable Approach to Explore the
+Design Space of Transfer Functions.IEEE Trans. Vis. Comput. Graph.,
+30(1):1369–1379, 2023. doi: 10.1109/TVCG.2023.3327371 2
+[30] H. Pfister, B. Lorensen, C. Bajaj, G. Kindlmann, W. Schroeder, L. Avila,
+K. Raghu, R. Machiraju, and J. Lee. The transfer function bake-off.IEEE
+Computer Graphics and Applications, 21(3):16–22, 2001. doi: 10.1109/38
+.920623 2, 3
+[31] F. d. M. Pinto and C. M. Freitas. V olume visualization and explo-
+ration through flexible transfer function design.Computers & Graphics,
+32(4):420–429, 2008. doi: 10.1016/j.cag.2008.04.004 2
+[32] J. Prauchner, C. Freitas, and J. Comba. Two-Level Interaction Approach
+for Transfer Function Specification. InBrazilian Symposium on Computer
+Graphics and Image Processing, pp. 265–272. Piscataway, 2005. doi: 10.
+1109/SIBGRAPI.2005.52 2
+[33] A. Schulz. 125 years swiss system. https://en.chessbase.com/post/125-
+years-swiss-system. ChessBase, published on June 17, 2020; accessed
+March 30, 2025. 5
+[34] K. Tang, K. Ai, J. Han, and C. Wang. Texgs-volvis: Expressive scene
+editing for volume visualization via textured gaussian splatting.arXiv
+preprint arXiv:2507.13586, 2025. doi: 10.48550/arXiv.2507.13586 2
+[35] K. Tang and C. Wang. StyleRF-V olVis: Style Transfer of Neural Radi-
+ance Fields for Expressive V olume Visualization.IEEE Transactions on
+Visualization and Computer Graphics, 2024. 2
+[36] K. Tang, S. Yao, and C. Wang. ivr-gs: Inverse volume rendering for
+explorable visualization via editable 3d gaussian splatting.IEEE Transac-
+tions on Visualization and Computer Graphics, 31(6):3783–3795, 2025.
+doi: 10.1109/TVCG.2025.3567121 2
+[37] F.-Y . Tzeng, E. B. Lum, and K.-L. Ma. An intelligent system approach to
+higher-dimensional classification of volume data.IEEE Transactions on
+visualization and computer graphics, 11(3):273–284, 2005. 2
+[38] Y . Wang, W. Chen, G. Shan, T. Dong, and X. Chi. V olume exploration us-
+ing ellipsoidal Gaussian transfer functions. In2010 IEEE Pacific Visualiza-
+tion Symposium (PacificVis), pp. 25–32, 2010. doi: 10.1109/PACIFICVIS.
+2010.5429612 2
+[39] Y . Wang, W. Chen, J. Zhang, T. Dong, G. Shan, and X. Chi. Efficient V ol-
+ume Exploration Using the Gaussian Mixture Model.IEEE Transactions
+on Visualization and Computer Graphics, 17(11):1560–1573, 2011. doi:
+10.1109/TVCG.2011.97 2
+[40] T. Wu, G. Yang, Z. Li, K. Zhang, Z. Liu, L. Guibas, D. Lin, and G. Wet-
+zstein. Gpt-4v (ision) is a human-aligned evaluator for text-to-3d genera-
+tion. InProceedings of the IEEE/CVF conference on computer vision and
+pattern recognition, pp. 22227–22238, 2024. 4, 5, 7
+[41] Y . Wu and H. Qu. Interactive Transfer Function Design Based on Editing
+Direct V olume Rendered Images.IEEE Transactions on Visualization and
+Computer Graphics, 13(5):1027–1040, 2007. doi: 10.1109/TVCG.2007.
+1051 2
+[42] Y . Wu, H. Qu, K.-K. Chung, M.-Y . Chan, and H. Zhou. Quantitative
+effectiveness measures for direct volume rendered images. In2010 IEEE
+Pacific Visualization Symposium (PacificVis), pp. 1–8, 2010. doi: 10.1109/
+PACIFICVIS.2010.5429623 2
+[43] M. Yang, K. Tang, and C. Wang. Meta-inr: Efficient encoding of volumet-
+ric data via meta-learning implicit neural representation. In2025 IEEE
+18th Pacific Visualization Conference (PacificVis), pp. 246–251, 2025. doi:
+10.1109/PacificVis64226.2025.00030 2

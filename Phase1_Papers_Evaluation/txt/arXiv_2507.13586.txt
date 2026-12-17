@@ -1,0 +1,1575 @@
+TexGS-VolVis: Expressive Scene Editing for Volume Visualization via
+Textured Gaussian Splatting
+Kaiyuan Tang , Kuangshi Ai , Jun Han , and Chaoli Wang
+Abstract—Advancements in volume visualization (VolVis) focus on extracting insights from 3D volumetric data by generating visually
+compelling renderings that reveal complex internal structures. Existing VolVis approaches have explored non-photorealistic rendering
+techniques to enhance the clarity, expressiveness, and informativeness of visual communication. While effective, these methods often
+rely on complex predefined rules and are limited to transferring a single style, restricting their flexibility. To overcome these limitations,
+we advocate the representation of VolVis scenes using differentiable Gaussian primitives combined with pretrained large models to
+enable arbitrary style transfer and real-time rendering. However, conventional 3D Gaussian primitives tightly couple geometry and
+appearance, leading to suboptimal stylization results. To address this, we introduce TexGS-VolVis, a textured Gaussian splatting
+framework for VolVis. TexGS-VolVis employs 2D Gaussian primitives, extending each Gaussian with additional texture and shading
+attributes, resulting in higher-quality, geometry-consistent stylization and enhanced lighting control during inference. Despite these
+improvements, achieving flexible and controllable scene editing remains challenging. To further enhance stylization, we develop
+image- and text-driven non-photorealistic scene editing tailored for TexGS-VolVis and 2D-lift-3D segmentation to enable partial editing
+with fine-grained control. We evaluate TexGS-VolVis both qualitatively and quantitatively across various volume rendering scenes,
+demonstrating its superiority over existing methods in terms of efficiency, visual quality, and editing flexibility.
+Index Terms—Novel view synthesis, style transfer, textured Gaussian splatting, vision-language model, volume visualization
+1 I NTRODUCTION
+Throughout history, researchers—including biologists, surgeons, and
+physicochemical engineers—have sought to present the volumetric data
+they collect in a way that is both clear and accessible to others. Volume
+visualization (V olVis) plays a crucial role in scientific visualization,
+enabling researchers across various disciplines to effectively convey
+complex data and facilitate insightful analysis. One of the core tech-
+niques in V olVis isdirect volume rendering (DVR). DVR utilizes a
+transfer function (TF) to map each voxel to a specific color and opacity
+based on its value. It generates visualization images that reveal internal
+structures, highlight essential features, and enable in-depth exploration
+of complex volumetric datasets.
+However, visualization using TFs is inherently limited in expressive-
+ness, offering minimal control over visual style, texture semantics, or
+perceptual emphasis beyond basic color-opacity mappings. As a result,
+traditional DVR often struggles to convey complex structures, subtle
+variations, or high-level semantics in a visually compelling way. To
+enhance the expressiveness of V olVis for both artistic and analytical
+purposes, prior studies within the visualization community [31, 36, 56]
+have explored the integration of non-photorealistic rendering (NPR)
+techniques to emulate artistic styles. For instance, Laidlaw [31] used
+expressive and discrete strokes inspired by van Gogh’s paintings to
+visualize multidimensional data. V olume stippling [36] achieves illus-
+trative volume rendering by mimicking the style of stipple drawings.
+Traditional NPR methods, however, rely on predefined, complex gener-
+ation rules to simulate specific artistic styles, limiting each method to
+a single style. A more recent approach, StyleRF-V olVis [56], tackled
+this issue by employing a neural radiance field (NeRF) to reconstruct
+the V olVis scene, followed by the use of a pre-trained VGG network to
+• K. Tang, K. Ai, and C. Wang are with the Department of Computer Science
+and Engineering, University of Notre Dame, Notre Dame, IN 46556, USA.
+E-mail: {ktang2, kai, chaoli.wang}@nd.edu.
+• J. Han is with the Division of Emerging Interdisciplinary Areas and the
+Center for Ocean Research in Hong Kong and Macau (CORE), The Hong
+Kong University of Science and Technology, Hong Kong, China.
+E-mail: hanjun@ust.hk.
+Manuscript received xx xxx. 201x; accepted xx xxx. 201x. Date of Publication
+xx xxx. 201x; date of current version xx xxx. 201x. For information on
+obtaining reprints of this article, please send e-mail to: reprints@ieee.org.
+Digital Object Identifier: xx.xxxx/TVCG.201x.xxxxxxx
+transfer style from a reference image to the V olVis scene’s appearance.
+Despite its ability to transfer arbitrary styles, this framework has several
+practical limitations. First, as a novel view synthesis (NVS) method,
+StyleRF-V olVis reconstructs the V olVis scene from multi-view images
+rendered with a specific TF. This approach limits its ability to represent
+or stylize the invisible parts of the scene (i.e., regions with zero opacity
+in the TF). Second, the neural network architecture in StyleRF-V olVis
+is computationally expensive to train and render, leading to inefficient
+style transfer and low rendering frame rates. Finally, StyleRF-V olVis
+requires a reference style image containing the desired artistic style.
+However, finding such an image can be challenging; in some cases, a
+suitable reference may not exist.
+To address these limitations, we introduce TexGS-V olVis, aGaus-
+sian splatting (GS) method designed for expressive V olVis scene repre-
+sentation and editing. Unlike recent 3DGS methods [40, 57] for V olVis
+scene representation, TexGS-V olVis uses 2DGS [26] as its backbone
+and extends each primitive with an additional texture attribute. By
+combining the geometric reconstruction strengths of 2DGS with the
+flexibility of the texture attribute, TexGS-V olVis enables a more accu-
+rate reconstruction of the underlying V olVis scene geometry. This de-
+couples the appearance representation of each Gaussian primitive from
+its geometric expression, facilitating more flexible and high-quality
+non-photorealistic scene editing (NPSE). When optimizing NVS mod-
+els using a preset TF, regions mapped to zero opacity are invisible
+during training and therefore cannot be reconstructed. To address this
+limitation, we leverage the composability of the Gaussian representa-
+tion. We optimize multiple basic models, each trained on a basic scene
+defined by a basic TF that covers a distinct, non-overlapping region of
+the volume. By composing the parameters from all basic models, we
+construct a single composed model that jointly represents all regions
+of interest across the individual scenes. Furthermore, TexGS-V olVis
+enables significantly faster rendering compared to StyleRF-V olVis by
+rasterizing differentiable Gaussian primitives directly onto the image
+plane, bypassing the need for a neural network feed-forward process.
+For scene editing, we augment the Gaussian primitives with Blinn-
+Phong shading attributes in TexGS-V olVis, resulting in a V olVis scene
+representation model that supports photorealistic scene editing (PSE).
+This includes adjustments to color, opacity, and lighting, enhancing user
+exploration. Unlike StyleRF-V olVis, which is limited to image-driven
+NPSE, TexGS-V olVis offers more flexible scene editing methods. By
+leveraging the capabilities of large pretrained models [3, 30, 43, 45]
+developed in the computer vision field, TexGS-V olVis supports both
+arXiv:2507.13586v1  [cs.GR]  18 Jul 2025
+image-driven and text-driven NPSE. Furthermore, taking advantage
+of TexGS-V olVis’s explicit representation, we employ a 2D-lift-3D
+segmentation approach. This allows users to segment different parts
+of a basic scene using a 2D segmentation model [30] and apply dis-
+tinct editing effects to the corresponding Gaussian primitives. This
+enables partial stylization within a single basic scene, offering more
+granular control over the editing process. To summarize, we present
+the following contributions:
+• We develop TexGS-V olVis, the first 2DGS-based model designed
+for expressive V olVis scene representation and editing.
+• TexGS-V olVis integrates Blinn-Phong shading and texture at-
+tributes, supporting real-time PSE and high-quality NPSE.
+• We leverage the power of existing large pre-trained models to
+enable flexible editing, including image-driven and text-driven
+NPSE and 2D-lift-3D scene segmentation.
+• Extensive editing experiments across various volume datasets
+demonstrate that TexGS-V olVis outperforms existing NVS-based
+scene editing methods in terms of editing quality.
+2 R ELATED WORK
+Image-based methods for VolVis. Image-based methods [44] synthe-
+size novel images for a 3D scene based on existing rendering results.
+These methods can be categorized into image-based rendering and
+image-based modeling. In V olVis, image-based rendering generates
+new volume rendering results directly from input images, bypassing the
+need for geometric modeling. Early works by Tikhonova et al. [58–60]
+designed explorable images with multiple layers, enabling image-space
+color and opacity editing in post-hoc analysis. Frey et al. [11] intro-
+duced volumetric depth images, a compact representation of volume
+data that facilitates accurate rendering near the views from which the
+volumetric depth images were generated. Gupta et al. [17] later pro-
+posed an efficient parallel algorithm for generating volumetric depth
+images over distributed data.
+Beyond data generation [15, 16, 19, 20, 55, 66] and neural compres-
+sion [14, 18, 37, 51, 54, 65], recent advancements have integrated deep
+learning with image-based rendering to enhance visualization genera-
+tion [62]. For example, Berger et al. [2] optimized a GAN to generate
+V olVis images from TFs and viewing parameters. Hong et al. [24] intro-
+duced DNN-V olVis, a generative framework that synthesizes rendering
+images with the desired effects based on reference DVR images. Han
+and Wang [21] developed CoordNet, a coordinate-based fully connected
+network for NVS using a set of multi-view visualization images. Addi-
+tionally, surrogate models such as InSituNet [23], VDLSurrogate [48],
+and ParamsDrag [33] leverage pretrained deep networks on large-scale
+DVR datasets rendered under different simulation and visualization
+parameters to preview rendering results for ensemble datasets.
+Unlike image-based rendering, image-based modeling synthesizes
+new visualizations through a geometric modeling process. For instance,
+Niedermayr et al. [40] employed 3DGS [29] for cinematic anatomy,
+enabling photorealistic rendering of medical data on consumer-grade
+devices. Tang et al. [57] developed iVR-GS, utilizing editable Gaussian
+primitives to support real-time adjustments of color, opacity, and light-
+ing for photorealistic rendering. Yao et al. [67] introduced ViSNeRF,
+a multidimensional radiance field for NVS in dynamic V olVis scenes.
+Yao and Wang [68] designed ReV olVE that reconstructs volumes from
+multi-view rendering images for visualization enhancement.
+Our TexGS-V olVis falls into the image-based modeling category.
+Unlike the above methods, which focus on accurate reconstruction, it
+prioritizes expressive V olVis scene representation, enabling effective
+style transfer based on user-specified image or textual prompts. A
+recent work closely related to ours is StyleRF-V olVis [56], a NeRF-
+based solution that supports style transfer using reference style images.
+TexGS-V olVis surpasses StyleRF-V olVis by offering text-driven style
+transfer, real-time rendering, more realistic relighting with directional
+adjustments, and a composable model for scalable scene representation.
+Differentiable primitive-based rendering. Primitive-based render-
+ing techniques [47, 72, 73] generate images by rasterizing geometric
+primitives and have been widely studied for their computational effi-
+ciency. 3DGS [29] utilizes anisotropic Gaussian primitives to model a
+scene by optimizing multi-view images, delivering superior rendering
+speed and reconstruction quality compared to NeRF-like methods.
+This foundational work has inspired a series of follow-ups to en-
+hance the scene representation of 3DGS. For example, Gao et al. [13]
+introduced relightable 3DGS, which extends the original 3D Gaussian
+primitives with bidirectional reflectance distribution functionattributes,
+enabling realistic relighting of real-world scenes. Wu et al. [63] devel-
+oped 3DGUT that allows for rendering with distorted cameras using
+the unscented transform. To improve the geometry reconstruction ac-
+curacy of GS, Huang et al. [26] proposed 2DGS, which utilizes 2D
+Gaussian primitives for perspective-correct splatting, as opposed to the
+original 3D primitives. Building on this approach, several concurrent
+works—including GSTex [46], BBSplat [53], and HDGS [52]—have fo-
+cused on improving the reconstruction accuracy of 2DGS by integrating
+the texture attribute into each 2D Gaussian primitive.
+In this paper, TexGS-V olVis also adopts textured 2DGS for scene
+reconstruction. However, unlike [46, 52, 53], our primary goal is not to
+enhance reconstruction accuracy. Instead, we leverage the capability of
+textured 2DGS to decouple the geometry and appearance representa-
+tions of Gaussian primitives. This enables geometry-consistent editing
+while improving appearance expressiveness.
+Style transfer for 3D scenes. A central issue of NPR is transferring
+or mimicking a particular style while rendering a 3D scene. In visu-
+alization, previous studies have attempted to harness NPR techniques
+to create visually compelling results that are easier to interpret. For
+instance, Laidlaw [32] explored applying loose textures to fluid flow
+visualizations, mimicking the brush strokes of Van Gogh’s oil paintings.
+Lu et al. [36] developed an NPR method to approximate the stipple
+style during volume rendering. Bruckner and Gröller [4] introduced
+style TFs that integrate multiple NPR effects into a unified framework
+using lit spheres. Despite their effectiveness, traditional NPR methods
+often rely on manual rule design to emulate specific artistic styles.
+To overcome this limitation, recent works have leveraged deep neu-
+ral networks (e.g., VGG [50]) to enable style transfer for 3D scenes
+by editing the appearance parameters of 3DGS or NeRF models. For
+example, Zhang et al. [71] proposed a nearest neighbor feature match-
+ing (NNFM) loss function to transfer the artistic style from a reference
+image to a 3D scene represented by a NeRF model. Jain et al. [27] in-
+troduced StyleSplat, which incorporates the NNFM loss into the 3DGS
+framework for faster style transfer. Haque et al. [22] developed Instruct-
+NeRF2NeRF (IN2N), enabling stylization of NeRF scenes using text
+instructions by iteratively editing input images with InstructPix2Pix
+(IP2P) [3]. Chen et al. [6] proposed DGE, which improves consistency
+in text-driven scene editing by incorporating epipolar constraints into
+the diffusion model. Distinct from these methods, our TexGS-V olVis
+represents the scene using textured 2D Gaussian primitives, resulting in
+significantly faster rendering speeds than NeRF-based methods while
+offering greater editing flexibility.
+Large pretrained models. Recent advances in large pretrained
+models [30, 43, 45, 50] have empowered researchers to tackle various
+challenging downstream tasks in computer vision. For instance, Patash-
+nik et al. [42] introduced StyleCLIP, which leverages the pretrained
+CLIP [43] model to enable text-based interaction for manipulating
+images generated by StyleGAN [28]. Ma et al. [38] developed Med-
+SAM, achieving state-of-the-art segmentation performance on medical
+data by fine-tuning the segment anything model (SAM) [30] with over
+one million medical image-mask pairs. Ye et al. [70] proposed Sta-
+bleNormal, which adapts the diffusion priors of the pretrained stable
+diffusion [45] model to perform accurate monocular normal estimation.
+Unlike these approaches that rely on a single large pretrained model,
+this paper harnesses the capabilities of multiple pretrained models, in-
+cluding SAM [30], CLIP [43], and IP2P [3], to effectively segment and
+stylize V olVis scenes.
+3 T EXGS-V OLVIS
+Figure 1 illustrates the two-stage TexGS-V olVis workflow: scenerepre-
+sentation and editing. To avoid restricting model visibility to a single
+preset TF, we train multiple basic models, each on a basic scene de-
+fined by a disjoint basic TF. The training process for each basic model
+basic scene 1 basic scene 2
+=
+É
+ É
+volume
+edit opacity
+ + edit color
+ + edit light dir
+original scene
+real-time PSE
+image-driven
+NPSE
+text-driven
+NPSE
+2D-lift-3D
+segmentation
+ÒMake it look like an 
+aged, cracked 
+fossil with a deep 
+yellow texture.Ó
++ texture attribute+ shading attributes 2D Gaussians
++ edit light mag
+VGG
+CLIP
+IP2P
+SAM
+basic model 1 basic model 2 composed model
+input multi-view 
+images
+basic TF 2
+basic TF 1
+{", $!, $", %!, %", &} {"!, "", "#, $} {	T } 
+ VolVis scene representation  VolVis scene editing
+model optimization
+model composition
+!!"#(#) !!"# 
+basic scenes
+!!"# 
+Fig. 1: The workflow of TexGS-VolVis consists of two stages: scene representation (left) and scene editing (right). In the scene representation stage,
+each basic scene is trained using multi-view images and 2D Gaussian primitives enhanced with shading and texture attributes. The composed model
+is generated by combining the basic models without requiring additional optimization. In the scene editing stage, users can perform real-time PSE,
+image- and text-driven NPSE, and 2D-lift-3D segmentation for partial editing.
+consists of three phases. First, we train a vanilla 2DGS (Section 3.1.1)
+to initialize the geometry representation. Next, we augment each prim-
+itive with shading attributes and compute the view-dependent color
+using the Blinn-Phong shading model (Section 3.1.2), producing a
+relightable 2DGS (Section 3.2). Finally, we further enhance expres-
+siveness by adding and optimizing a texture attribute for each primitive
+(Section 3.3). Training a basic model typically takes several minutes,
+with the second phase—optimizing shading attributes—accounting for
+approximately 70% of the total time.
+Once TexGS-V olVis is optimized for scene representation, it sup-
+ports a range of both online and offline editing scenarios. For online
+editing, users can perform real-time PSE to interactively modify scene
+attributes (color, opacity, and lighting) without additional training (Sec-
+tion 3.4). For offline editing, more advanced capabilities are available,
+including image- and text-driven NPSE (Section 3.5) and 2D-lift-3D
+scene segmentation(Section 3.6). These require additional optimization
+but enable more expressive and flexible scene manipulation. Image-
+driven NPSE typically takes around ten minutes, due to frequent invo-
+cations of large pretrained models (VGG and CLIP) during the offline
+optimization process. In contrast, text-driven NPSE and 2D-lift-3D
+scene segmentation usually complete within one to three minutes, as
+they rely on fewer calls to large pretrained models (IP2P and SAM).
+3.1 Preliminaries
+3.1.1 Vanilla 2DGS
+Unlike existing NVS methods for V olVis that support real-time render-
+ing [40, 57], we opt for 2DGS [26] over 3DGS [29] to represent the
+scene. In 2DGS, each Gaussian primitive is modeled as a 2D elliptical
+surfel, rather than a 3D ellipsoid as in 3DGS. Each surfel is parame-
+terized by view-dependent color cdep, represented using optimizable
+spherical harmonic coefficients, opacity o, mean position µµµ, two prin-
+cipal tangential axis vectors tu and tv, paired with scaling factors su
+and sv. The surfel normal n is then computed as ±(tu × tv), where the
+sign depends on the viewing direction.
+Given a pixel location x in image space, instead of rasterizing the
+primitive center onto the image plane and approximating the projected
+covariance as in 3DGS, 2DGS directly computes the ray-splat intersec-
+tion (u,v) within the surfel coordinate system. This is accomplished
+using the projection matrix P and the splat-to-world transformation H,
+as follows
+x = PH(u,v,1,1)T , (1)
+where H is parameterized by the primitive properties as
+H =
+
+sutu sutv 0 µµµ
+0 0 0 1
+
+, (2)
+The final pixel colorC is computed by accumulating contributions from
+all N intersected surfels along the ray using alpha blending
+C = ∑
+i∈N
+TioiGi(x)(cdep)i(d) with Ti =
+i−1
+∏
+j=1
+(1 − o jG j(x)), (3)
+where T represents the accumulated transmittance, Gi(x) is the weight
+of the i-th surfel, and d denotes the viewing direction. In practice, depth
+and normal maps for 2DGS can be obtained similarly to Equation 3.
+3.1.2 Blinn-Phong Shading Model
+The Blinn-Phong shading model is widely used for rendering V olVis
+scenes with lighting effects. Given a light direction l, the view-
+dependent color cdep emitted by a sample voxel toward the camera
+is computed as the sum of ambient (ca), diffuse (cd), and specular (cs)
+components
+ca = kaIa, (4a)
+cd = kdId|n · l|, (4b)
+cs =
+(
+ksIs|n · h|β , if |n · l| > 0
+0, otherwise (4c)
+Here, (ka,Ia), (kd,Id), and (ks,Is) denote the ambient, diffuse, and
+specular coefficients and their corresponding material’s color properties.
+In practice, both Ia and Id are typically set to the voxel color obtained
+from the TF based on voxel intensity, while Is is usually set to white.
+The shininess factor β controls the sharpness of specular highlights.
+The surface normal n is derived from the gradient at the voxel position,
+and h = v+l
+|v+l| is the halfway vector between the viewing direction v
+and the light direction l.
+3.2 Relightable 2DGS
+Our pipeline begins by optimizing the relightable 2DGS to accurately
+reconstruct the scene geometry while separating the lighting component
+from the appearance of the V olVis scene. This optimization process
+consists of two main steps: (1) obtain an initial representation using
+vanilla 2DGS and (2) augment each 2D Gaussian primitive with learn-
+able Blinn-Phong shading attributes to enable lighting decomposition
+and relighting. In the first step, we represent the view-dependent color
+cdep using spherical harmonic coefficients. In the second step, rather
+than relying on these coefficients to compute cdep for each primitive,
+we adopt the Blinn-Phong shading model (Equation 4) for this purpose.
+Specifically, we augment each initialized Gaussian primitive with ad-
+ditional shading attributes, including the view-independent color cind,
+ambient, diffuse, and specular coefficients ka,kd,ks, and the shininess
+factor β. We replace the TF-sampled voxel color in Equation 4 with the
+learnable cind, which serves as both Ia and Id, while Is is set to white.
+The normal vector n for each Gaussian is computed from its tu and tv
+attributes (see Section 3.1.1), and the halfway vector h is derived from
+the viewing and light directions provided in the training data.
+To optimize the vanilla 2DGS, we randomly initialize Gaussian
+primitives and optimize them using the reconstruction lossLr for 10,000
+iterations, defined as
+Lr = Lc + λnLn + λαLα , (5)
+where Lc and Lα are pixel-wise reconstruction losses for the RGB
+and alpha channels, respectively, combining L1 loss with the D-SSIM
+term [40, 57]. Ln represents the normal consistency regularization [26].
+λn and λα are set to 0.05 and 0.1, respectively. We do not incorporate
+depth distortion regularization [26] in the standard 2DGS optimization.
+Empirically, while depth regularization can slightly improve geometry
+representation, it sacrifices NVS reconstruction accuracy on V olVis
+scene datasets, offering minimal practical benefit. Upon completing this
+optimization, we establish a solid initial representation of the scene’s
+geometry and appearance.
+When optimizing the shading attributes, we first initialize cind using
+the zeroth-order spherical harmonic coefficient trained in the first step
+to accelerate convergence. We then optimize all primitive attributes
+for an additional 20,000 iterations. During optimization, in addition
+to Lr, we apply bilateral smoothness regularization [13, 57] to prevent
+excessive variation in shading attributes within smooth-color regions.
+Let cGT be the ground-truth pixel color from multi-view images, (ks)i
+is the specular coefficient attribute of the i-th Gaussian. We define the
+rendered specular coefficient map as Ks = ∑i∈N TioiGi(x)(ks)i. The
+bilateral smoothness regularization on the specular attribute is then
+formulated as
+(Lb)s = | ▽Ks|exp(−| ▽cGT|), (6)
+which encourages smooth transitions in specular coefficients, weighted
+by image gradients to preserve high-frequency details. We apply the
+same regularization to other shading attributes, including ka, kd, and β,
+to obtain (Lb)a, (Lb)d, and (Lb)β . To balance these terms with Lr, all
+regularization terms are scaled by a factor of 0.01 during joint Gaus-
+sian optimization. Once training is complete, the additional shading
+attributes effectively separate the lighting component from the scene’s
+appearance. Given an unseen light source and camera position, re-
+lightable 2DGS can synthesize novel lighting effects following the
+Blinn-Phong shading model. In the subsequent editing stage, the ge-
+ometry and shading attributes of each primitive are frozen, preserving
+accurate geometry and lighting information for the V olVis scene.
+3.3 Textured Gaussian Primitives
+In conventional GS [26, 29, 57], each Gaussian primitive can only rep-
+resent a single color and shape for a given camera view. Since each
+primitive encodes appearance and geometry, these attributes are tightly
+coupled. When editing the appearance of a V olVis scene while preserv-
+ing its content geometry, this limited expressive capacity significantly
+hinders the ability to capture complex editing effects (e.g., image- or
+text-driven NPSE). To overcome this limitation, we propose assigning
+a texture map to each relightable 2D Gaussian primitive, enabling even
+a single Gaussian to capture intricate appearance details. By leveraging
+per-primitive texturing, our method decouples appearance represen-
+tation from the scene’s geometric topology and complexity, ensuring
+geometry-consistent NPSE. We further analyze the rationale behind
+this design choice in Section 4.6.
+For the i-th relightable 2D Gaussian optimized in the first stage, we
+assign a fixed-resolution 2D texture map Ti of size Ui ×Vi × 3, where
+each texel corresponds to an RGB value. The UV mapping for each 2D
+Gaussian is constructed so that each texel represents a square region
+in world space with a uniform size of Tsize × Tsize across all Gaus-
+sians. To ensure adequate coverage of the high-weight regions in Gi(x)
+(Equation 3), the texture dimensions Ui and Vi are determined based
+on the scaling factors (su)i and (sv)i of the i-th Gaussian. Specifically,
+Ui = ⌈6 × (su)i/Tsize⌉ and Vi = ⌈6 × (sv)i/Tsize⌉. This adaptive alloca-
+tion ensures that larger-sized primitives receive more texels and smaller-
+sized primitives are assigned fewer texels, facilitating a level-of-detail
+adjustment based on the spatial extent of the Gaussians. The texel
+dimension Tsize is computed as Tsize = Ttotal/ ∑i∈N (36 × (su)i(sv)i),
+where Ttotal is a hyperparameter that controls the total number of texels
+allocated across all Gaussian.
+When rendering textured Gaussians, a ray is cast from the camera
+origin, resulting in an intersection point pi with the i-th Gaussian. The
+corresponding UV coordinate (ui,vi) on the texture map Ti for pi is
+computed as
+ui(pi) = ((tu)i · pi)/Tsize + (Ui − 1)/2, (7a)
+vi(pi) = ((tv)i · pi)/Tsize + (Vi − 1)/2. (7b)
+Finally, the color(ctex)i of the i-th Gaussian at pi is obtained by bilinear
+interpolation on the texture map using ui and vi. During rendering, the
+sampled texture color ctex allows each Gaussian primitive to exhibit
+spatially varying colors at different ray-intersection points rather than a
+single uniform color.
+3.4 Recolorable Textures and PSE
+Although textured Gaussian primitives can capture more detailed ap-
+pearances using spatially varying colors, the colors of the represented
+V olVis scene remain fixed during inference, limiting user exploration.
+To address this limitation, we extend textured Gaussian primitives with
+recolorable textures. Since each basic scene typically contains a dom-
+inant color, we represent the view-independent color cind of the i-th
+Gaussian at the intersection point pi as cpal + (ctex)i(pi), where cpal is a
+learnable palette color parameter. This palette color is initialized as the
+mean color of input multi-view images and is shared across all Gaus-
+sians within the basic scene. We optimize both the recolorable texture
+and cpal for all Gaussians using an RGB reconstruction loss Lc (refer to
+Equation 5) combined with a sparsity regularization term [56, 57]. The
+sparsity regularization is implemented as an L1 loss on the rendered
+color map of ctex, encouraging the sampled ctex to remain minimal and
+preventing significant shifts in cind from cpal.
+After optimizing the recolorable texture, TexGS-V olVis enables
+real-time scene editing, supporting PSE, including color, opacity, and
+lighting adjustments during inference. For each basic scene, color
+editing is achieved by adjusting cpal. Opacity is controlled by scaling
+the Gaussian opacity attributes with a user-specified factor. Lighting
+adjustments are made by scaling the parameterska, kd, ks, and β. Since
+TexGS-V olVis uses Blinn-Phong shading for rendering, the scene can
+be relit in real time when users modify the lighting direction.
+3.5 Image- and Text-Driven NPSE
+TexGS-V olVis leveragesper-primitive texturing to decouple appearance
+representation from geometry modeling, enabling geometry-consistent
+NPSE and greatly enhancing the expressive capacity of Gaussian prim-
+itives to capture complex style patterns. By adopting TexGS-V olVis
+as a flexible and editable V olVis scene representation method, we pro-
+pose three approaches incorporating various large pretrained models to
+facilitate different scene editing tasks, as described below.
+Image-driven NPSE. Like StyleRF-V olVis [56], TexGS-V olVis sup-
+ports NPSE based on an image prompt containing a reference style
+pattern. If users are particularly interested in the style of a local region
+within the reference image, a pretrained 2D segmentation model, such
+as SAM [30], can be used to extract the desired style regions, following
+the same approach as in StyleRF-V olVis. During image-driven NPSE,
+we randomly initialize all Gaussian texture maps to represent the styl-
+ized appearance and then use the texture-sampled color to define the
+view-independent color without involving the palette color. All other
+attributes optimized in the relightable 2DGS stage, including geometry
+attributes (e.g., µµµ) and shading attributes (e.g., β), are fixed to preserve
+the consistent geometry and lighting of the V olVis scene’s content.
+Given a pre-trained CLIP model C, an image prompt Iprmt, and an im-
+age R rendered from TexGS-V olVis under a randomly selected training
+view with Blinn-Phong shading applied, the loss Limg for image-driven
+NPSE is formulated as
+Limg = λsLNNFM(R, Iprmt) + (1 − λs)||C(R) − C(Iprmt)||2, (8)
+where the first term is the NNFM loss, commonly used in NeRF-based
+stylizations [56, 71], which employs a pretrained VGG-16 network to
+capture fine stylization details. The limitation of the NNFM loss is that
+it may lead to a stylized appearance that emphasizes a local pattern from
+Iprmt, potentially diverging from the overall style. To mitigate this, we
+incorporate a CLIP-based loss as the second term, which encourages
+TexGS-V olVis to match the global style pattern inIprmt by calculating
+the L2 distance between feature vectors extracted by the CLIP model
+C. The hyperparameter λs is used to balance between fine stylization
+details and global style consistency. In this paper, we set λs = 0.9 and
+optimize TexGS-V olVis for 3,000 iterations to perform image-driven
+NPSE unless otherwise specified.
+Text-driven NPSE. Building upon existing NeRF and 3DGS scene
+editing approaches [6, 7, 9, 22] guided by text instructions, we propose
+a novel text-driven NPSE method specifically designed for V olVis
+scenes represented by TexGS-V olVis. Given an NVS model (such as
+NeRF or 3DGS) and the multi-view images used to reconstruct it, the
+mainstream 3D text-driven editing approach utilizes the pretrained IP2P
+model [3]. This model takes unedited multi-view images and a text
+instruction as prompts to generate edited images, which are then used to
+fine-tune the NVS model. However, due to inconsistent editing effects
+across the edited multi-view images, existing methods typically rely
+on an iterative updating strategy. This strategy gradually updates the
+reconstructed scene by iteratively editing the multi-view images while
+optimizing the NVS model. While this approach enables multi-view
+and geometry-consistent editing in simple, opaque real-world scenes, it
+faces challenges when applied to complex and semi-transparent V olVis
+scenes, often resulting in blurry appearances or geometry-inconsistent
+scene edits.
+To address these challenges, we leverage TexGS-V olVis to represent
+the V olVis scene and use texture-sampled color to represent the view-
+independent color, as in image-driven NPSE. We also introduce three
+novel strategies compared to previous editing frameworks:
+• Geometry-consistent editing: Since TexGS-V olVis decouples
+appearance and geometry through the texture attribute, geometry-
+consistent editing can be achieved by optimizing only the tex-
+ture attribute with an RGB reconstruction loss. This eliminates
+the need for iterative updates to maintain geometry consistency.
+Instead, we adopt a one-time updating strategy, where texture
+parameters are updated based on a single round of IP2P editing
+for the editing views. In our setup, we update TexGS-V olVis for
+1,500 iterations using the IP2P editing images.
+• Reduced training views: Since geometry consistency is no longer
+a concern, we can update TexGS-V olVis using only a small subset
+of training views—specifically six views that cover the scene’s
+front, back, left, right, top, and bottom. This reduces the ambigu-
+ity caused by inconsistent editing effects across different views
+of the same scene region, resulting in stylization outcomes with
+clear boundaries. Further ambiguity reduction can be achieved
+by incorporating the epipolar constraint [6] into the IP2P model’s
+inference process.
+• Opacity adjustment: We perform PSE to adjust the opacity of
+the TexGS-V olVis scene during optimization, enhancing editing
+results. This adjustment stems from our observation that the
+opacity of the V olVis scene directly impacts text-driven NPSE.
+When the opacity is low, each editing view can influence the
+appearance of all Gaussian primitives within the scene, leading
+to blurry stylization due to inconsistent IP2P edits. Conversely,
+high opacity can cause occlusion, leaving uncovered Gaussian
+primitives unedited. In practice, we initialize the scene’s opacity
+at 2× its target value and gradually reduce it to 0.5× over fixed
+iteration intervals.
+3.6 2D-lift-3D Scene Segmentation
+To apply different editing effects to distinct regions of the same basic
+scene, a 2D-lift-3D scene segmentation[5,8,25,35] approach is required.
+Specifically, we first use SAM to generate a 2D mask based on user-
+specified point prompts on an image rendered by TexGS-V olVis from
+any arbitrary view. This 2D segmentation is lifted into 3D by identifying
+and segmenting the corresponding Gaussian primitives. This process
+results in distinct Gaussian groups within the same basic scene, enabling
+3D segmentation of the scene represented by Gaussians. Finally, PSE
+or NPSE techniques can be applied to various groups of Gaussian
+primitives, allowing for more flexible and controllable V olVis scene
+editing.
+To achieve 2D-lift-3D segmentation of a scene represented by Gaus-
+sian primitives, recent works [5, 8] have tackled this problem by inte-
+grating and optimizing a learnable feature vector within each Gaussian.
+While effective, the additional training time and storage costs associated
+with these feature vectors are prohibitive in our case, where multiple ba-
+sic scenes, each potentially containing millions of Gaussians, construct
+a single V olVis scene. Alternatively, we adopt atraining-free segmenta-
+tion strategy inspired by SAGD [25]. Given a set of user-specified point
+prompts on a reference view, we use SAM to automatically generate
+a series of 2D segmentation masks for the corresponding parts across
+all training views. We then perform label propagation to assign dis-
+tinct labels to each 2D Gaussian and apply the multi-view label voting
+technique [25] to determine the segmented Gaussian primitives.
+Table 1: The datasets and their settings for image-driven and text-driven
+NPSE. The rendering time is for DVR using ParaView.
+volume image # basic volume rendering
+dataset resolution resolution scenes size (MB) time (ms)
+five jets 256 ×256×256 800 ×800 2 64 29.68
+mantle 360 ×201×180 800 ×800 2 49.7 20.49
+supernova 864 ×864×864 800 ×800 2 2,460.3 132.33
+wood 1024 ×1024×1024 800 ×800 1 4,096 153.69
+beetle 832 ×832×494 512 ×512 1 1,304.4 71.75
+chameleon 1024×1024×1080 512 ×512 2 4,320 152.8
+engine 256 ×256×128 512 ×512 2 32 16.14
+ionization 600 ×248×248 512 ×512 2 140.8 30.42
+4 R ESULTS AND DISCUSSION
+4.1 Datasets and Training
+To demonstrate the superior editing quality and flexibility of TexGS-
+V olVis, we compare it with other state-of-the-art 3D scene style transfer
+methods using the datasets listed in Table 1. For each basic scene in
+a dataset, we render 162 multi-view images using icosphere sampling
+to optimize TexGS-V olVis for scene representation. All images are
+rendered with ParaView using the NVIDIA IndeX plugin to ensure
+appropriate lighting effects. For text-driven NPSE, we follow previous
+works [6, 7, 9, 22] and set the image resolution to 512×512 to avoid
+GPU out-of-memory errors when running the large pretrained model
+IP2P. As an image-based modeling method, the rendering resolution of
+TexGS-V olVis is independent of the input multi-view image resolution.
+However, we maintain the same output image resolution as the input
+multi-view images to ensure a fair comparison of rendering speed
+between DVR and our method.
+We implemented TexGS-V olVis using PyTorch and customized
+CUDA kernels for texture mapping and lighting computation. The
+Adam optimizer is used to optimize the attribute values of all Gaussian
+primitives. We set the learning rates as follows: 0.01 for additional
+shading attributes and cpal, 0.025 for the texture attribute, and the same
+learning rate as 2DGS [26] for other attributes. For each basic scene,
+we set Ttotal to 1 × 107 and use the allocation method described in
+Þve jets
+TexGS-VolVis ARF StyleSplat StyleRF-VolVis
+mantle
+supernova wood
+Fig. 2: Comparison of image-driven NPSE results. The leftmost panel shows the multi-view images rendered using DVR, along with their
+corresponding TFs. Each color in a TF represents a distinct basic scene. The arrows indicate the correspondence between styles and scenes.
+The five jets and wood datasets use the entire reference images, while the mantle and supernova datasets utilize selected style regions from the
+reference images. TexGS-VolVis retains the original scene’s lighting more faithfully while enabling adjustments to light magnitude and direction
+during inference.
+Section 3.3 to automatically assign an appropriate number of texels for
+each Gaussian primitive. All experiments, including DVR to generate
+multi-view images, were conducted on a local workstation with an
+NVIDIA RTX4090 GPU. When using the stable diffusion model IP2P
+for text-driven NPSE, we set its classifier-free guidance scales to 1.25
+for the input multi-view images and 12.5 for text prompts.
+4.2 Image-Driven NPSE
+Baselines. We compare TexGS-V olVis against three baseline methods
+for image-guided NPSE:
+• ARF [71] is a NeRF-based method that stylizes 3D scenes by
+training the Plenoxels model [12] and refining it with NNFM loss
+to ensure detailed style preservation and multi-view consistency.
+• StyleRF-V olVis [56] is a NeRF-based method that uses a palette
+color network to classify different color regions and an unre-
+stricted color network to represent stylized scene appearance. By
+leveraging the classification result and optimizing the unrestricted
+color network using NNFM, the framework enables diverse styl-
+ization effects across different color regions of the scene.
+• StyleSplat [27] is a 3DGS-based method that achieves stylization
+by freezing geometry attributes of Gaussian primitives and fine-
+tuning spherical harmonic coefficients of 3D Gaussian primitives
+using NNFM to align them with reference style images.
+Unlike other methods, StyleRF-V olVis utilizes implicit neural networks
+to represent 3D scenes. As a result, different basic models in StyleRF-
+V olVis cannot be directly combined to form a complete V olVis scene.
+Consequently, the input multi-view images for StyleRF-V olVis are
+rendered using a comprehensive TF, which is constructed by combining
+all the basic TFs and leveraging the palette color network to differentiate
+and stylize various color regions.
+Qualitative evaluation. To demonstrate the superior image-driven
+NPSE quality of TexGS-V olVis, we compare it with baseline methods
+using V olVis scenes from the five jets, mantle, supernova, and wood
+datasets. Each scene is stylized by one or more styles extracted from the
+entire or a part of the reference style images. Figure 2 presents a quali-
+tative comparison, showcasing rendering results from three different
+views for each stylization. Among all methods, TexGS-V olVis most ef-
+fectively preserves the original scene’s lighting, delivering significantly
+clearer rendering results. During image-driven NPSE, ARF discards
+the view-direction input, representing the stylized scene with only view-
+independent colors. While this improves cross-view consistency, ARF
+fails to preserve the view-independent lighting of the original V olVis
+scene, resulting in blurry renderings that obscure intricate structures
+within complex volumes (e.g., mantle). For the other baseline methods,
+StyleRF-V olVis restores view-dependent lighting using an independent
+MLP network, and StyleSplat retains some lighting effects through its
+high-order spherical harmonic coefficients. However, both methods can
+only preserve plausible lighting effects and cannot accurately relight the
+stylized scene regarding light magnitude and direction. For example,
+the rendering results of StyleRF-V olVis and StyleSplat on the five jets
+and wood datasets show significantly weaker lighting than the original
+V olVis scene illumination. In contrast, TexGS-V olVis integrates the
+Blinn-Phong shading model within its inference process, preserving
+lighting effects and allowing for faithful lighting restoration. This
+enables interactive light direction and magnitude adjustments during
+rendering.
+In terms of stylization quality, TexGS-V olVis produces more detailed
+and expressive results compared to other methods. This superior quality
+can be attributed to the representation of the texture attribute within
+the Gaussian primitives, enabling each Gaussian to express multiple
+colors during rendering. In contrast, each vanilla Gaussian primitive
+in StyleSplat can only represent a single color, potentially leading to
+elliptical artifacts (e.g., unnatural elliptical distortions appearing at two
+ends of the wood dataset). Additionally, by leveraging a combination
+of NNFM and CLIP losses, TexGS-V olVis’s image-driven NPSE can
+capture local and global style patterns from the reference style image,
+producing stylization results that faithfully replicate the style patterns
+in the reference image.
+beetle
+ÒMake it look like a rough sketch with expressive black strokes.Ó
+TexGS-VolVis IN2N DGE IG2G
+chameleon
+green part: ÒMake it look like van Gogh's The Starry Night.Ó purple part: ÒMake it look like made with gold.Ó
+engine
+blue part: ÒMake it look like a stipple drawing.Ó orange part: ÒMake it covered with patina.Ó
+ionization
+ÒMake it look like a plasma ionization simulation with ßowing energy Þelds.Ó
+Fig. 3: Comparison of text-driven NPSE results. The leftmost panel shows the multi-view images rendered using DVR, along with their corresponding
+TFs. Each color in a TF represents a distinct basic scene. The beetle and ionization datasets use a single prompt for the entire scene, while
+the chameleon and engine datasets employ two prompts for different scene parts specified by the TFs. TexGS-VolVis achieves superior lighting
+preservation and more expressive scene editing outcomes.
+Table 2: Average editing time (min), model size (MB), mean and max
+rendering time (ms) across image-driven NPSE datasets. We also report
+the average number of primitives used by StyleSplat and TexGS-VolVis.
+The rendering resolution is 800×800.
+editing model rendering time #
+method time size (mean/max) primitives
+ARF 5.9 975 23.75/ 25.11 –
+StyleRF-V olVis 8.4 168 243.61/348.58 –
+StyleSplat 6.9 89 6.11/10.27 357,090
+TexGS-V olVis 8.0 223 11.82/13.32 129,857
+Quantitative evaluation. We report quantitative results in Table 2.
+TexGS-V olVis is slightly slower than the ARF and StyleSplat because
+it uses both VGG and CLIP during optimization, while others use only
+VGG. Regarding model size, ARF requires significantly more storage
+due to its explicit feature grid. While TexGS-V olVis’s model size is
+larger than StyleSplat’s, it primarily stems from the need to store the
+texture attribute for each Gaussian, constituting over 90% of the total
+model size. Regarding rendering speed, TexGS-V olVis is significantly
+faster than StyleRF-V olVis and DVR (refer to Table 1). However, it
+is slightly slower than StyleSplat due to the additional lighting and
+texture mapping computations involved in the rendering process. After
+image-driven NPSE, TexGS-V olVis uses far fewer primitives compared
+to StyleSplat. Despite this, TexGS-V olVis produces more detail-rich
+stylization results, demonstrating that the texture attribute greatly en-
+hances the expressive capacity of Gaussian primitives. This allows
+more complex style patterns to be represented with a limited number
+of primitives.
+4.3 Text-Driven NPSE
+Baselines and metrics. We compare TexGS-V olVis with three scene
+representation methods for text-guided NPSE using the IP2P [3] model:
+• IN2N [22] is a straightforward NeRF-based method that achieves
+stylization by iteratively updating the entire training dataset with
+2D edits from IP2P (guided by text instructions) and refining the
+NeRF model through repeated training cycles to maintain 3D
+consistency.
+• Instruct-GS2GS (IG2G) [61] is a 3DGS-based method that fol-
+lows the same pipeline as IN2N but utilizes 3DGS instead of a
+NeRF model to represent the scene for efficient rendering and
+optimization.
+• DGE [6] is a 3DGS-based method designed for time-efficient and
+text-faithful stylization. It incorporates epipolar constraints into
+IP2P to perform multi-view consistent 2D edits on a small subset
+of training images. This is followed by directly optimizing the
+3DGS model to align with the multi-view-consistent edited views.
+Note that the original IN2N uses an MLP network to represent the
+NeRF, which lacks composability and cannot combine independently
+stylized basic scenes. Therefore, to facilitate a fair comparison between
+IN2N and other methods, we replace the MLP representation with
+Plenoxels. We follow the common practice in previous work [6, 22]
+by evaluating the alignment of text-driven NPSE scenes and target text
+prompts using the CLIP similarity (the cosine distance between the
+text and rendered image embeddings in CLIP space) and the CLIP
+directional similarity (the cosine distance between the image and text
+editing directions in CLIP space). These evaluations are performed
+under 181 novel views, uniformly sampled along a camera path with
+polar and azimuthal angles ranging from (-90◦, -180◦) to (90◦, 180◦).
+Qualitative evaluation. In Figure 3, we compare the visual quality
+of the stylization results generated by baseline methods and TexGS-
+V olVis using the beetle, chameleon, engine, and ionization datasets.
+(a) selection of basic TFs (b): (a) + opacity change (c): (b) + color change (d): (c) + light mag. change (e): (d) + light dir. change
+(f) selection of basic TFs (g): (f) + light dir. change (h): (g) + light mag. change (i): (h) + opacity change (j): (i) + color change
+Fig. 4: Iterative scene editing using the composed TexGS-VolVis model on the mantle and five jets datasets. In both cases, the light source shifts
+from the front to the left.
+(a) image-driven NPSE (b) text-driven NPSE
+Fig. 5: The votes from ten participants ranking the stylization outcomes
+of image-driven NPSE (Figure 2) and text-driven (Figure 3) NPSE.
+The rendered images show that TexGS-V olVis produces more detailed
+and accurate 3D edits that align closely with the input text prompts.
+For example, in the engine dataset, only TexGS-V olVis successfully
+stylizes the blue part with tiny dots resembling a stipple drawing, while
+other methods fail to replicate this effect. Additionally, the rendering
+from DGE exhibits noticeable elliptical artifacts. This occurs because
+IP2P’s editing results are not always geometry-consistent with the scene
+content. DGE then updates its model on a small subset of multi-view
+images, which amplifies the impact of these inaccuracies. Although
+TexGS-V olVis uses fewer multi-view images for text-driven NPSE than
+DGE, our approach keeps the geometry of the Gaussian primitives fixed
+while updating only the texture attribute for appearance editing. This
+allows for geometry-consistent editing without sacrificing expressive-
+ness. In contrast, IN2N and IG2G rely on all training views to maintain
+geometry consistency and mitigate the effects of some inaccurate IP2P
+edits. However, due to these methods’ lack of an expressive texture
+attribute, their editing results often exhibit low-frequency appearances
+and lack the detailed style patterns seen in TexGS-V olVis.
+Table 3: Average CLIP similarity and CLIP directional similarity, editing
+time (min), mean and max rendering time (ms), as well as model size
+(MB) for text-driven NPSE datasets. We also report the average number
+of primitives used by IG2G, DGE, and TexGS-VolVis. The rendering
+resolution is 512×512.
+CLIP CLIP directional editing rendering time model #method similarity↑ similarity↑ time (mean/max) size primitivesIN2N 0.343 0.043 44.69 9.33/10.72 1,150 –IG2G 0.363 0.134 38.3 3.61/5.16 57 231,189DGE 0.364 0.133 7.2 4.14/5.06 87 351,917TexGS-V olVis 0.366 0.174 1.6 7.21/9.93 221 108,119
+Quantitative evaluation. We report quantitative results in Table 3.
+TexGS-V olVis achieves the highest average CLIP scores across all
+datasets. Similar to the image-driven NPSE results, TexGS-V olVis
+uses far fewer primitives than other GS-based methods like IG2G and
+DGE, but it does experience slightly slower rendering speeds and incur
+a larger model size. However, the editing time for TexGS-V olVis is
+notably faster than other methods. This can be attributed to the fact that,
+compared to optimizing Plenoxels or Gaussian primitives, the infer-
+ence process of IP2P typically requires more time. Unlike the baseline
+methods that employ an iterative updating strategy—repeatedly running
+IP2P over many multi-view images—TexGS-V olVis uses a one-time
+update strategy. It applies IP2P editing only once on a small subset of
+multi-view images, resulting in a much shorter overall editing time. On
+the other hand, within TexGS-V olVis, image-driven NPSE requires fre-
+quently applying VGG and CLIP models during optimization, resulting
+in slower editing speeds compared to text-driven NPSE.
+4.4 User Study
+To further evaluate the perceived quality of NPSE, we conducted a user
+study to measure participant preferences for different NPSE results,
+as shown in Figures 2 and 3, following the University’s IRB protocol.
+We recruited ten students ranging from undergraduates to Master’s
+and PhD candidates. Before the study, participants were given a brief
+overview of the procedure. Each result is presented in full-screen mode,
+displaying the original V olVis scene and the reference images or text
+prompts at the top. The stylization results of TexGS-V olVis and the
+baseline methods are shown at the bottom. All scenes are presented as
+video clips, with the 3D scene gradually changing as the camera view
+moves. For each case, the stylization video results of TexGS-V olVis and
+the baseline methods were randomly arranged and labeled. Participants
+were asked to rank the stylization outcomes from best to worst without
+ties. They were instructed to consider several factors, such as overall
+impression, content preservation, style application, and visual aspects
+like color, opacity, and lighting. Participants could determine the
+relative importance of each factor but were asked to apply their chosen
+criteria consistently throughout the study. The results, given in Figure 5,
+show that TexGS-V olVis outperforms other baseline approaches in both
+image- and text-driven NPSE. Please refer to Section 4 of the appendix
+for a detailed breakdown of voting results for all methods across each
+dataset.
+4.5 PSE and 2D-Lift-3D Segmentation
+TexGS-V olVis supports real-time PSE during inference, allowing for
+color, opacity, and lighting adjustments to the represented scene. Like
+NPSE, different PSE effects can be applied to various basic scenes
+defined by their respective basic TFs. Figure 4 illustrates the itera-
+tive PSE results for the mantle and five jets datasets. In contrast to
+StyleRF-V olVis [56], which only supports color editing before styl-
+ization and cannot adjust light direction after training, TexGS-V olVis
+uniformly represents both non-stylized and stylized V olVis scenes using
+the textures attribute. This enables color editing even after stylization.
+Furthermore, by optimizing shading attributes and employing the Blinn-
+ÒMake it look like the shell of 
+the Asian Lady Beetle.Ó
+(a) original scene (b) 2D segmentation mask (c) PSE result (d) PSE+NPSE result
+Fig. 6: Partial scene editing using 2D-lift-3D segmentation on one basic scene from the chameleon and beetle datasets. Given (a) a basic scene,
+utilizing (b) the 2D segmentation mask generated by the SAM model on a reference view, we can lift the 2D mask to a 3D mask to segment the
+scene into distinct parts. Various edits can be applied to each segment, as shown in (c) and (d).
+Phong shading model, TexGS-V olVis supports lighting magnitude and
+direction adjustment.
+In StyleRF-V olVis, users cannot apply distinct edits to different parts
+of a basic scene. To enhance editing granularity and flexibility, we
+introduce 2D-lift-3D segmentation for partial scene editing. Figure 6
+demonstrates the partial scene editing results on the chameleon and
+beetle datasets. We perform 3D segmentation by segmenting Gaussian
+primitives within the basic scene based on the 2D segmentation results
+generated by the SAM model and user-specified point prompts. After
+obtaining the 3D segmentations, we can decompose a basic scene into
+different parts and independently apply various editing effects to each
+part. This significantly enhances editing control and flexibility.
+(a) w/o texture (b) w/ texture
+Fig. 7: Comparison of TexGS-VolVis’s image-driven (top) and text-driven
+(bottom) NPSE results with and without the texture attribute for the
+supernova in Figure 2 and the chameleon’s green part in Figure 3,
+respectively. The ones with the texture attribute produce more expressive
+style patterns.
+4.6 Texture Attribute in NPSE
+To emphasize the importance of the texture attribute in achieving high-
+quality NPSE, we perform image and text-driven NPSE on the yellow
+part of the supernova and the green part of the chameleon—with and
+without the texture attribute. The same image and text prompts used
+in Figures 2 and 3 are applied in this comparison. For the version of
+TexGS-V olVis without the texture attribute, we edit the appearance
+by updating the view-independent color cind within each primitive.
+As shown in Figure 7, TexGS-V olVis with the texture attribute pro-
+duces significantly richer style patterns, highlighting its crucial role in
+enhancing the expressive capabilities of Gaussian primitives.
+4.7 Limitations
+Despite the effectiveness of TexGS-V olVis in achieving flexible, high-
+quality NPSE with real-time rendering, it still has several limitations.
+First, the texture attribute in TexGS-V olVis can occupy significant
+storage space (refer to Section 4 in the appendix), especially as the
+number of texels increases, resulting in a larger model size than other
+GS methods. Second, the text-based editing capability of TexGS-V olVis
+heavily relies on the expressiveness of the IP2P model, which is based
+on a pretrained stable diffusion model. Inaccurate or vague text prompts
+can lead to erroneous editing results from IP2P, negatively affecting the
+NPSE outcomes of TexGS-V olVis. Third, the 2D-lift-3D segmentation
+method we use cannot immediately generate a 3D segmentation from
+the 2D mask created by user-specified point prompts on a reference
+view. This can be inefficient for certain V olVis scenes that require
+multiple rounds of segmentation.
+5 C ONCLUSIONS AND FUTURE WORK
+We have introduced TexGS-V olVis, the first 2DGS-based framework
+in V olVis aimed at expressive scene representation and editing. Unlike
+the previous work, StyleRF-V olVis, TexGS-V olVis achieves higher-
+quality image-driven NPSE results, provides a more intuitive text-
+driven NPSE, and enables more flexible partial editing via 2D-lift-3D
+segmentation. TexGS-V olVis utilizes 2D Gaussian primitives enhanced
+with shading and texture attributes, allowing for real-time rendering,
+scene relighting with the Blinn-Phong shading model, and expressive
+appearance representation. We compared our method with other image-
+driven (ARF, StyleRF-V olVis, and StyleSplat) and text-driven (IN2N,
+IG2G, and DGE) NPSE solutions through qualitative and quantitative
+evaluations, demonstrating its superior performance.
+In future work, we aim to improve TexGS-V olVis in three direc-
+tions. First, we plan to compress the model of TexGS-V olVis by ap-
+plying advanced compression techniques [10, 41] to make Gaussian
+attributes more compact. Second, we plan to investigate instant style
+transfer methods [34] to eliminate the need for per-scene optimization,
+thereby improving the system’s responsiveness for interactive applica-
+tions. Third, we aim to extend TexGS-V olVis to support time-varying
+volumetric scene representation and editing, which will require the
+development of time-dependent Gaussian primitives [69] to address the
+unique challenges of modeling dynamic V olVis scenes. Finally, TexGS-
+V olVis already demonstrates faster rendering speeds and more compact
+storage than conventional DVR on large-scale volume datasets, making
+it ideal for deployment on low-end local devices for real-time rendering.
+We envision integrating this approach into VR devices, enabling natural
+language interaction [1] and offering users an immersive exploration
+and editing experience on large-scale volumetric datasets.
+ACKNOWLEDGMENTS
+This research was supported in part by the U.S. National Science
+Foundation through grants IIS-1955395, IIS-2101696, OAC-2104158,
+and IIS-2401144, and the U.S. Department of Energy through grant DE-
+SC0023145. The authors would like to thank the anonymous reviewers
+for their insightful comments.
+APPENDIX
+1 I NTERACTIVE INTERFACE
+Figure 1 presents our graphical user interface, which allows users to
+visualize and edit the V olVis scene. Thanks to the efficient rendering
+mechanism of 2DGS, our system supports real-time rendering (over
+30 FPS), ensuring smooth and responsive user interaction within the
+interface. For a demonstration of the interactions, please refer to the
+accompanying video.
+(a) (b)
+(c)
+(d)
+(e)
+Fig. 1: A screenshot of TexGS-VolVis displaying the rendering results
+of the chameleon dataset. (a) Interactive viewing area showcasing the
+rendering output. (b) Options for selecting different rendering modes
+(e.g., Blinn-Phong shading, normal, and depth). (c) Controls for loading
+edited textures, segmentation, and saving the model. (d) Controls for
+adjusting color and opacity. (e) Options for modifying lighting effects.
+2 P ARAMETER STUDY
+Evaluation of training views. To investigate the relationship between
+scene representation performance and the number of training views,
+we optimize TexGS-V olVis on the ionization dataset using different
+numbers of training images uniformly sampled via icosphere sampling.
+As shown in Table 1, varying the number of training images does
+not significantly affect the fitting time or the number of primitives
+in the model. However, reconstruction accuracy improves as more
+views are provided, while insufficient views lead to overfitting. In our
+experiments, we use 162 training views, as increasing this number
+further yields only marginal gains in reconstruction quality.
+Table 1: Average training and testing PSNR (dB), SSIM, fitting time (min),
+and number of primitives used for each basic scene of the ionization
+dataset under different numbers of training views.
+# training views testing views fitting #
+views PSNR ↑ SSIM↑ PSNR↑ SSIM↑ time primitives
+42 33.68 0.9849 29.33 0.9519 5.6 60,172
+92 32.67 0.9764 30.95 0.9659 5.5 59,885
+162 32.89 0.9748 31.64 0.9712 5.6 59,698
+252 31.92 0.9721 31.71 0.9725 5.7 58,977
+Evaluation of training image resolution. To examine how the train-
+ing image resolution affects the TexGS-V olVis scene representation, we
+train our model on the supernova dataset with varying training image
+resolutions. Table 2 reports the reconstruction accuracy, fitting time,
+and number of primitives used. Note that TexGS-V olVis rasterizes
+optimized primitives in 3D space, so the rendering resolution can be
+set independently of the training image resolution.
+Figure 2 shows rendering results with 1200×1200 resolution using
+TexGS-V olVis models optimized under different training image res-
+olutions. As shown in the zoomed-in regions and difference images,
+models trained at 400×400 resolution produce elliptical artifacts and
+inaccurate reconstructions when rendered at higher resolutions, indi-
+cating that the primitive resolution is too low to capture fine-grained
+structural details. Models optimized at 800 ×800 achieve reconstruc-
+tion quality comparable to those trained at 1200×1200, while requiring
+less fitting time and fewer primitives. Therefore, we adopt 800×800
+resolution for image-driven editing experiments.
+For text-driven editing, we reduce the resolution to 512 ×512 to
+avoid out-of-memory issues caused by the high memory footprint of
+the IP2P model. However, the rendering resolution after editing can
+still be higher than 512×512.
+Table 2: Average training and testing PSNR (dB), SSIM, fitting time (min),
+and number of primitives used for each basic scene of the supernova
+dataset under different training image resolutions.
+image training views testing views fitting #
+resolution PSNR ↑ SSIM↑ PSNR↑ SSIM↑ time primitives
+400×400 27.91 0.9503 27.37 0.9461 4.24 37,273
+800×800 29.16 0.9515 29.12 0.9490 6.98 53,356
+1200×1200 29.74 0.9519 29.34 0.9496 11.28 61,028
+(a) 400×400↑ (b) 800×800↑ (c) 1200×1200
+Fig. 2: Rendering results of TexGS-VolVis on the supernova dataset
+at 1200 ×1200 resolution, with models trained under different image
+resolutions. ↑ indicates that the model is trained on lower resolution
+images and rendered using higher resolution.
+Evaluation of λs. During TexGS-V olVis image-driven NPSE, we
+set λs to balance fine stylization details with global style consistency.
+To investigate the impact of this hyperparameter, we optimize TexGS-
+V olVis using the supernova dataset and a reference style with different
+λs values. As shown in Figure 3, the lines in the appearance of the
+stylized V olVis scene become progressively simplified asλs increases,
+reflecting a gradual shift from emphasizing global style patterns to
+focusing on finer, more localized style details. Users can experiment
+with different λs values to achieve their desired editing effects.
+(a) original scene (b) λs = 0.0 (c) λs = 0.5
+(d) reference style image (e) λs = 0.9 (f) λs = 1.0
+Fig. 3: Comparison of TexGS-VolVis image-driven NPSE results under
+different values of λs.
+3 A DDITIONAL RESULTS
+Additional volume datasets. To further evaluate the performance of
+TexGS-V olVis, we tested additional datasets beyond the eight presented
+in the main paper. Table 3 summarizes these datasets along with
+their corresponding settings. Notably, for the fluid simulation dataset
+vortex [49], we rendered scenes without using the NVIDIA IndeX
+plugin in ParaView. While this choice increased rendering time, it
+allowed us to obtain volumetric scenes lacking clearly defined surfaces,
+providing a valuable test case to assess the robustness of our method
+under more challenging visualization conditions.
+Table 3: Additional datasets and their settings used in the appendix. The
+rendering time is for DVR using ParaView.
+volume image # basic volume rendering
+dataset resolution resolution scenes size (MB) time (ms)
+combustion 480×720×120 800 ×800 5 158 29.96
+rotstrat 2048 ×2048×2048 800 ×800 1 32,768 1649.52
+sphere 512 ×512×512 800 ×800 1 512 78.62
+vortex 1024 ×1024×1024 800 ×800 1 4,096 577.5
+Flexibility of scene representation and editing. As shown in Fig-
+ure 4, beyond the datasets included in the paper, our representation and
+editing method also generalizes to other forms of V olVis scenes. It
+supports fully solid isosurface scenes (e.g., supernova) as well as“faded”
+volumes without clearly defined surfaces (e.g., vortex). We also eval-
+uated our method on a synthetic sphere dataset, where the center has
+high opacity and gradually fades outward, forming a low-opacity shell.
+Our results show that TexGS-V olVis can successfully stylize such cases,
+demonstrating its robustness even in sparsely defined volumetric re-
+gions.
+(a) training and style images (b) scene representation (c) scene editing
+Fig. 4: TexGS-VolVis scene representation and editing results. From top
+to bottom: supernova isosurface, vortex, and synthetic sphere.
+Failure editing cases. While TexGS-V olVis performs well across a
+range of V olVis scenes, we observe several scenarios where the model
+may produce failure editing results. Figure 5 shows the three failure
+cases we found. First, flat or low-texture styles tend to produce overly
+smoothed stylization results. As shown in the zoomed-in region of
+Figure 5 (a), the rich internal details of the original scene become
+visually indistinct after stylization. Second, TexGS-V olVis performs
+poorly on scenes with fragmented and complex structures, as shown in
+Figure 5 (b). The lack of large, continuous surfaces makes it difficult
+to apply the style coherently. Third, our text-driven editing relies
+heavily on the pretrained IP2P model. When the model misinterprets
+the prompt, it can lead to unexpected results. As shown in Figure 5 (c),
+given the prompt “Make it look like a leaf beetle ,” IP2P incorrectly
+associates the beetle with a green appearance, whereas real leaf beetles
+often have red, yellow, or black coloration.
+ÒMake it look like 
+a stipple drawing.Ó
+(a) blurry stylization
+ÒMake it 
+look like a 
+leaf beetle.Ó
+(b) complex structure (c) lexical misinterpretation
+Fig. 5: Failure cases of TexGS-VolVis for image-driven and text-driven
+scene editing. (a) to (c): supernova, rotstrat, and beetle.
+ÒTurn it into a
+colorful painting
+with expressive
+stroke.Ó
+ÒTurn it into an oil 
+pastel drawing.Ó
+ÒMake the lines
+ more obvious.Ó
+Fig. 6: TexGS-VolVis editing results via text prompt refinement using the
+beetle dataset.
+Text prompt refinement. In addition to editing the original V olVis
+scene with a text prompt, TexGS-V olVis enables text-driven NPSE
+on already stylized V olVis scenes, allowing for further refinements
+using additional text prompts. We refer to this iterative process as text
+prompt refinement. Figure 6 illustrates such an example using the beetle
+dataset. When a new text prompt is applied to an already stylized scene,
+the previous style pattern is partially preserved while being updated
+according to the latest prompt. This iterative approach offers users
+greater flexibility, allowing them to refine their edits step by step to
+achieve the desired effects.
+ÒMake it look like made with bronze.Ó
+color PSE:
+Fig. 7: TexGS-VolVis’s NPSE and PSE results on the combustion dataset
+with five basic scenes.
+VolVis scene with multiple basic TFs. In this paper, we limit the
+V olVis scenes to a maximum of two basic scenes to clearly showcase the
+stylization results for each. However, our framework is not restricted to
+this number and can accommodate more basic scenes. Figure 7 illus-
+trates the editing results of TexGS-V olVis on the combustion dataset,
+which contains five basic scenes. TexGS-V olVis allows independent
+editing of each basic scene and seamlessly composes them into a com-
+plete V olVis scene. Since this composition does not require additional
+optimization, TexGS-V olVis can efficiently handle volumetric datasets
+with multiple basic scenes without incurring extra training costs.
+Light direction change. To better demonstrate TexGS-V olVis’s per-
+formance in handling light direction changes, we present the relighting
+results for two datasets: supernova and stylized five jets. As shown in
+Figure 8, TexGS-V olVis enables smooth and consistent relighting when
+adjusting the lighting direction using azimuthal and polar angles.
+(−90◦, −30◦) ( −90◦, −15◦) ( −90◦,0◦) ( −90◦,15◦) ( −90◦,30◦) ( −90◦,45◦)
+(−180◦,0◦) ( −144◦,0◦) ( −108◦,0◦) ( −72◦,0◦) ( −36◦,0◦) ( 0◦,0◦)
+Fig. 8: TexGS-VolVis relighting results on the supernova and five jet datasets. The light direction is expressed as azimuthal and polar angles.
+beetle
+ÒMake it look like a rough sketch with expressive black strokes.Ó
+TexGS-VolVis IN2N* DGE* IG2G*
+chameleon
+green part: ÒMake it look like van Gogh's The Starry Night.Ó
+purple part: ÒMake it look like made with gold.Ó
+engine
+blue part: ÒMake it look like a stipple drawing.Ó
+orange part: ÒMake it covered with patina.Ó
+ionization
+ÒMake it look like a plasma ionization simulation with ßowing energy Þelds.Ó
+Fig. 9: Comparison of TexGS-VolVis with geometry-frozen baseline meth-
+ods (marked with ⋆) for text-driven NPSE across the beetle, chameleon,
+engine, and ionization datasets.
+Text-driven NPSE baselines without geometry update. For
+TexGS-V olVis, the simplest approach to ensure geometry-consistent
+text-driven editing is to freeze the geometry representation within the
+scene model while performing NPSE. However, this constraint reduces
+the model’s expressiveness for explicit methods like GS, as geome-
+try and appearance representations are inherently coupled. Figure 9
+presents the NPSE results of TexGS-V olVis and baseline methods with
+geometry-related parameters frozen during text-driven editing. While
+this eliminates the elliptical artifacts in IG2G and DGE, the overall
+stylization quality of these baseline methods remains unsatisfactory due
+to the diminished expressive capability in appearance representation.
+In contrast, TexGS-V olVis leverages the texture attribute to decouple
+geometry from appearance modeling, enabling geometry-consistent
+editing while preserving rich visual expressiveness.
+4 A DDITIONAL DISCUSSION AND DETAILS
+Model size breakdown. Table 4 shows the model size breakdown
+when representing different datasets with varying numbers of primi-
+tives. All attributes are stored as 32-bit floating-point values. For all
+datasets, the total number of texels Ttotal is fixed at 1 × 107, resulting
+in approximately 114.5 MB of memory usage for the texture attribute
+per basic scene, regardless of the number of primitives used. Note
+that the spherical harmonic parameters and view-independent color
+cind attribute are only used for early phases optimization, which are
+not retrained in the final scene representation. The texture attribute
+typically accounts for over 95% of the total model size, highlighting
+the necessity of exploring texture compression in future work.
+Except for the texture attribute, each splat contains geometry at-
+tributes {µµµ,tu,tv,su,sv,o} and shading attributes {ka,kd,ks, β }. In
+practice, we use a quaternion parameter to represent {tu,tv} of a prim-
+itive. Therefore, given the number of primitives N, the number of
+parameters of a TexGS-V olVis model for the geometry and shading
+attributes can be calculated as
+# params = 3N + 4N + N + N + N| {z }
+# params for geometry attributes
++ N + N + N + N.| {z }
+# params for shading attributes
+(9)
+Table 4: TexGS-VolVis model size (MB) breakdown for representing
+different datasets.
+# basic geometry shading texture total #
+dataset scenes attributes attributes attribute primitives
+beetle 1 1.8 0.7 114.5 47,767
+ionization 2 4.6 1.8 228.9 119,396
+wood 1 5.3 2.1 114.5 138,087
+mantle 2 6.9 2.7 228.9 179,688
+TexGS-VolVis fitting performance. In our workflow, the scene
+representation produced by TexGS-V olVis forms the foundation for the
+subsequent scene editing. We report quantitative model fitting results in
+Table 5, evaluated across the eight datasets presented in Table 1 of the
+paper. After three optimization phases (2DGS, shading attributes, and
+the texture attribute), our method achieves acceptable PSNR and SSIM
+reconstruction accuracy within a few minutes on all these datasets.
+Moreover, the training process requires relatively low CPU and GPU
+memory, which is related to the training image resolution.
+By comparing reconstruction accuracy across different datasets, we
+observe that TexGS-V olVis finds it more challenging to fit V olVis
+scenes with TFs that produce rugged or highly detailed surfaces (e.g.,
+wood) instead of smoother ones (e.g., five jets). This is because rugged
+surfaces tend to produce more complex lighting effects in the multi-
+view images, making it more difficult for the model to reconstruct the
+correct underlying geometry from the observations.
+Among the three optimization phases, optimizing the shading at-
+tributes typically improves reconstruction accuracy. This is mainly
+due to the shading attributes’ ability to model view-dependent color
+variations. In contrast, optimizing the texture attribute may slightly
+reduce reconstruction accuracy, as it introduces an additional sparsity
+regularization term (refer to Section 3.4 in the paper) that encourages
+the texture values to remain minimal.
+Table 5: Average PSNR (dB), SSIM, fitting time (min), CPU/GPU memory
+(GB), and number of primitives for the eight datasets shown in Table 1 of
+the paper.
+fitting CPU/GPU #
+dataset fitting phase PSNR ↑ SSIM↑ time memory primitives
+2DGS 29.37 0.9776 1.18 10.1/5.1 61,495
+five jets + shading attributes 36.26 0.9906 5.08 10.1/5.1 56,836
++ texture attribute 36.83 0.9889 0.8 10.0/5.6 56,836
+2DGS 27.79 0.9518 1.17 10.1/5.1 83,453
+mantle + shading attributes 31.12 0.9735 5.69 10.1/5.1 89,844
++ texture attribute 30.46 0.9708 0.46 10.1/5.5 89,844
+2DGS 27.64 0.9356 1.14 9.9/5.1 48,145
+supernova + shading attributes 29.34 0.9508 4.96 10.0/5.1 53,356
++ texture attribute 29.12 0.9490 0.88 10.1/5.6 53,356
+2DGS 23.87 0.8243 1.52 10.0/5.1 104,409
+wood + shading attributes 24.60 0.8433 6.45 10.0/5.2 138,087
++ texture attribute 24.58 0.8565 0.9 10.1/5.6 138,087
+2DGS 33.50 0.9735 0.80 4.8/2.1 54,796
+beetle + shading attributes 33.25 0.9791 3.38 4.9/2.1 47,767
++ texture attribute 33.37 0.9811 0.72 4.8/2.6 47,767
+2DGS 25.85 0.9203 0.81 4.9/2.1 71,186
+chameleon + shading attributes 26.95 0.9377 3.78 4.9/2.1 82,081
++ texture attribute 26.48 0.9408 0.78 4.8/2.6 82,081
+2DGS 30.15 0.9585 0.85 4.8/2.2 50,628
+engine + shading attributes 33.25 0.9762 4.06 4.9/2.1 49,151
++ texture attribute 33.29 0.9754 0.76 4.8/2.6 49,151
+2DGS 29.35 0.9568 0.84 4.9/2.1 56,555
+ionization + shading attributes 32.12 0.9722 3.96 4.9/2.1 59,698
++ texture attribute 31.64 0.9712 0.75 4.8/2.6 59,698
+3DGS vs. 2DGS. Existing V olVis scene representation meth-
+ods [40, 57] are primarily based on 3DGS, whereas TexGS-V olVis opts
+for 2DGS. Unlike 3DGS, 2DGS employs explicit ray-splat intersec-
+tion, ensuring perspective-correct splatting and yielding more accurate
+geometry reconstruction. Figure 10 compares extracted meshes from
+3DGS and 2DGS using truncated signed distance fusion [39], along
+with their respective NVS results. These comparisons demonstrate that
+2DGS provides a more precise geometric representation than 3DGS.
+Furthermore, 2DGS inherently models surface normals and is naturally
+compatible with 2D texture maps, making it an ideal representation for
+V olVis scenes, especially when aiming for geometry-consistent NPSE.
+Given that 2DGS provides a more precise geometry representation
+than 3DGS, an intuitive editing strategy would be to directly perform
+edits on the surface extracted from 2DGS. This approach is similar to
+the one proposed in Texture-GS [64]. However, as noted in Texture-
+GS’s implementation, such editing only works well for objects with
+simple geometry, which is not the case for most V olVis scenes. More-
+over, there remains a gap in accuracy between the isosurfaces extracted
+from 2DGS and the ground truth geometry, which poses challenges for
+achieving high-quality stylization.
+(a) 3DGS (b) 2DGS (c) ground-truth
+Fig. 10: Extracted mesh (top-left) and NVS results (bottom-right) for the
+vortex dataset. While both methods achieve comparable NVS accuracy,
+2DGS significantly outperforms 3DGS in geometry reconstruction.
+Participant voting on each dataset. Figure 5 in the paper presents
+the aggregated participant voting results from the user study, while
+Table 6 provides a detailed breakdown of votes for each dataset. The
+results show that the majority of votes for TexGS-V olVis fall into the
+“best” and “second-best” categories, highlighting the effectiveness of
+our method. The “worst” votes are primarily concentrated in the five
+jets and engine datasets, likely because some participants preferred
+low-frequency style patterns over highly detailed, high-frequency ones.
+Table 6: The votes from ten participants ranking the stylization outcomes
+of image-driven and text-driven NPSE (Figures 2 and 3 in the paper).
+# votes
+dataset method best second-best second-worst worst
+ARF 0 3 4 3
+five jets StyleRF-V olVis 1 2 4 3
+StyleSplat 3 3 2 2
+TexGS-V olVis 6 2 0 2
+ARF 0 3 3 4
+wood StyleRF-V olVis 0 3 7 0
+StyleSplat 2 2 0 6
+TexGS-V olVis 8 2 0 0
+ARF 0 2 2 6
+supernova StyleRF-V olVis 1 4 4 1
+StyleSplat 0 3 4 3
+TexGS-V olVis 9 1 0 0
+ARF 0 0 1 9
+mantle StyleRF-V olVis 3 6 1 0
+StyleSplat 3 1 5 1
+TexGS-V olVis 4 3 3 0
+IN2N 1 0 1 8
+chameleon IG2G 0 7 2 1
+DGE 0 3 6 1
+TexGS-V olVis 9 0 1 0
+IN2N 2 2 3 3
+beetle IG2G 2 2 5 1
+DGE 0 2 2 6
+TexGS-V olVis 6 4 0 0
+IN2N 1 7 2 0
+engine IG2G 1 1 2 6
+DGE 1 1 6 2
+TexGS-V olVis 7 1 0 2
+IN2N 2 1 5 2
+ionization IG2G 0 1 4 5
+DGE 3 4 0 3
+TexGS-V olVis 5 4 1 0
+REFERENCES
+[1] K. Ai, K. Tang, and C. Wang. NLI4V olVis: Natural language interaction
+for volume visualization via multi-LLM agents and editable 3D Gaussian
+splatting. IEEE Transactions on Visualization and Computer Graphics,
+32(1), 2026. Accepted. 9
+[2] M. Berger, J. Li, and J. A. Levine. A generative model for volume
+rendering. IEEE Transactions on Visualization and Computer Graphics,
+25(4):1636–1650, 2019. doi: 10.1109/TVCG.2018.2816059 2
+[3] T. Brooks, A. Holynski, and A. A. Efros. InstructPix2Pix: Learning to fol-
+low image editing instructions. In Proceedings of IEEE/CVF Conference
+on Computer Vision and Pattern Recognition, pp. 18392–18402, 2023. doi:
+10.1109/CVPR52729.2023.01764 1, 2, 5, 7
+[4] S. Bruckner and M. E. Gröller. Style transfer functions for illustrative
+volume rendering. Computer Graphics Forum, 26(3):715–724, 2007. doi:
+10.1111/j.1467-8659.2007.01095.x 2
+[5] J. Cen, J. Fang, C. Yang, L. Xie, X. Zhang, W. Shen, and Q. Tian. Segment
+any 3D Gaussians. arXiv preprint arXiv:2312.00860, 2023. doi: 10.48550/
+arXiv.2312.00860 5
+[6] M. Chen, I. Laina, and A. Vedaldi. DGE: Direct Gaussian 3D editing by
+consistent multi-view editing. In Proceedings of European Conference on
+Computer Vision, pp. 74–92, 2024. doi: 10.1007/978-3-031-72904-1_5 2,
+5, 7
+[7] Y . Chen, Z. Chen, C. Zhang, F. Wang, X. Yang, Y . Wang, Z. Cai, L. Yang,
+H. Liu, and G. Lin. GaussianEditor: Swift and controllable 3D editing
+with Gaussian splatting. In Proceedings of IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pp. 21476–21485, 2024. doi:
+10.1109/CVPR52733.2024.02029 5
+[8] S. Choi, H. Song, J. Kim, T. Kim, and H. Do. Click-Gaussian: Inter-
+active segmentation to any 3D Gaussians. In Proceedings of European
+Conference on Computer Vision, pp. 289–305, 2024. doi: 10.1007/978-3
+-031-72646-0_17 5
+[9] J. Dong and Y .-X. Wang. ViCA-NeRF: View-consistency-aware 3D edit-
+ing of neural radiance fields. In Proceedings of Advances in Neural
+Information Processing Systems, vol. 36, pp. 61466–61477, 2023. doi: 10.
+48550/arXiv.2402.00864 5
+[10] Z. Fan, K. Wang, K. Wen, Z. Zhu, D. Xu, and Z. Wang. LightGaussian:
+Unbounded 3D Gaussian compression with 15× reduction and 200+ FPS.
+In Proceedings of Advances in Neural Information Processing Systems,
+2024. 9
+[11] S. Frey, F. Sadlo, and T. Ertl. Explorable volumetric depth images from
+raycasting. In Proceedings of BCS Conference on Graphics, Patterns and
+Images, pp. 123–130, 2013. doi: 10.1109/SIBGRAPI.2013.26 2
+[12] S. Fridovich-Keil, A. Yu, M. Tancik, Q. Chen, B. Recht, and A. Kanazawa.
+Plenoxels: Radiance fields without neural networks. In Proceedings of
+IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp.
+5501–5510, 2022. doi: 10.1109/CVPR52688.2022.00542 6
+[13] J. Gao, C. Gu, Y . Lin, Z. Li, H. Zhu, X. Cao, L. Zhang, and Y . Yao.
+Relightable 3D Gaussians: Realistic point cloud relighting with BRDF
+decomposition and ray tracing. In Proceedings of European Conference
+on Computer Vision, pp. 73–89, 2024. doi: 10.1007/978-3-031-72995-9_5
+2, 4
+[14] P. Gu, D. Z. Chen, and C. Wang. NeRVI: Compressive neural represen-
+tation of visualization images for communicating volume visualization
+results. Computers & Graphics, 116:216–227, 2023. doi: 10.1016/J.CAG.
+2023.08.024 2
+[15] P. Gu, J. Han, D. Z. Chen, and C. Wang. Reconstructing unsteady flow
+data from representative streamlines via diffusion and deep learning based
+denoising. IEEE Computer Graphics and Applications, 41(6):111–121,
+2021. doi: 10.1109/MCG.2021.3089627 2
+[16] P. Gu, J. Han, D. Z. Chen, and C. Wang. Scalar2Vec: Translating scalar
+fields to vector fields via deep learning. In Proceedings of IEEE Pacific Vi-
+sualization Symposium, pp. 31–40, 2022. doi: 10.1109/PACIFICVIS53943
+.2022.00012 2
+[17] A. Gupta, P. Incardona, A. Brock, G. Reina, S. Frey, S. Gumhold, U. Gün-
+ther, and I. F. Sbalzarini. Parallel compositing of volumetric depth images
+for interactive visualization of distributed volumes at high frame rates.
+In Proceedings of Eurographics Symposium on Parallel Graphics and
+Visualization, 2023. doi: 10.2312/pgv.20231082 2
+[18] J. Han, K. Tang, and C. Wang. MoE-INR: Implicit neural representation
+with mixture-of-experts for time-varying volumetric data compression.
+IEEE Transactions on Visualization and Computer Graphics, 32(1), 2026.
+Accepted. 2
+[19] J. Han and C. Wang. TSR-VFD: Generating temporal super-resolution for
+unsteady vector field data. Computers & Graphics, 103:168–179, 2022.
+doi: 10.1016/J.CAG.2022.02.001 2
+[20] J. Han and C. Wang. VCNet: A generative model for volume completion.
+Visual Informatics, 6(2):62–73, 2022. doi: 10.1016/J.VISINF.2022.04.
+004 2
+[21] J. Han and C. Wang. CoordNet: Data generation and visualization gen-
+eration for time-varying volumes via a coordinate-based neural network.
+IEEE Transactions on Visualization and Computer Graphics, 29(12):4951–
+4963, 2023. doi: 10.1109/TVCG.2022.3197203 2
+[22] A. Haque, M. Tancik, A. A. Efros, A. Holynski, and A. Kanazawa. Instruct-
+NeRF2NeRF: Editing 3D scenes with instructions. In Proceedings of
+IEEE/CVF International Conference on Computer Vision , pp. 19683–
+19693, 2023. doi: 10.1109/ICCV51070.2023.01808 2, 5, 7
+[23] W. He, J. Wang, H. Guo, K.-C. Wang, H.-W. Shen, M. Raj, Y . S. G. Nashed,
+and T. Peterka. InSituNet: Deep image synthesis for parameter space
+exploration of ensemble simulations. IEEE Transactions on Visualization
+and Computer Graphics, 26(1):23–33, 2020. doi: 10.1109/TVCG.2019.
+2934312 2
+[24] F. Hong, C. Liu, and X. Yuan. DNN-V olVis: Interactive volume visualiza-
+tion supported by deep neural network. In Proceedings of IEEE Pacific
+Visualization Symposium, pp. 282–291, 2019. doi: 10.1109/PacificVis.
+2019.00041 2
+[25] X. Hu, Y . Wang, L. Fan, J. Fan, J. Peng, Z. Lei, Q. Li, and Z. Zhang.
+SAGD: Boundary-enhanced segment anything in 3D Gaussian via Gaus-
+sian decomposition. arXiv preprint arXiv:2401.17857 , 2024. doi: 10.
+48550/arXiv.2401.17857 5
+[26] B. Huang, Z. Yu, A. Chen, A. Geiger, and S. Gao. 2D Gaussian splat-
+ting for geometrically accurate radiance fields. In Proceedings of ACM
+SIGGRAPH Conference, pp. 32:1–32:11, 2024. doi: 10.1145/3641519.
+3657428 1, 2, 3, 4, 5
+[27] S. Jain, A. Kuthiala, P. S. Sethi, and P. Saxena. StyleSplat: 3D object style
+transfer with Gaussian splatting. arXiv preprint arXiv:2407.09473, 2024.
+doi: 10.48550/arXiv.2407.09473 2, 6
+[28] T. Karras, S. Laine, and T. Aila. A style-based generator architecture for
+generative adversarial networks. IEEE Transactions on Pattern Analysis
+and Machine Intelligence, 43(12):4217–4228, 2021. doi: 10.1109/TPAMI.
+2020.2970919 2
+[29] B. Kerbl, G. Kopanas, T. Leimkühler, and G. Drettakis. 3D Gaussian
+splatting for real-time radiance field rendering. ACM Transactions on
+Graphics, 42(4):139:1–139:14, 2023. doi: 10.1145/3592433 2, 3, 4
+[30] A. Kirillov, E. Mintun, N. Ravi, H. Mao, C. Rolland, L. Gustafson, T. Xiao,
+S. Whitehead, A. C. Berg, W.-Y . Lo, et al. Segment anything. In Pro-
+ceedings of IEEE/CVF International Conference on Computer Vision, pp.
+4015–4026, 2023. doi: 10.1109/ICCV51070.2023.00371 1, 2, 5
+[31] D. Laidlaw, E. Ahrens, D. Kremers, M. Avalos, R. Jacobs, and C. Read-
+head. Visualizing diffusion tensor images of the mouse spinal cord. In
+Proceedings of IEEE Visualization , pp. 127–134, 1998. doi: 10.1109/
+VISUAL.1998.745294 1
+[32] D. H. Laidlaw. Loose, artistic “textures” for visualization.IEEE Computer
+Graphics and Applications, 21(2):6–9, 2001. doi: 10.1109/38.909009 2
+[33] G. Li, Y . Liu, G. Shan, S. Cheng, W. Cao, J. Wang, and K.-C. Wang.
+ParamsDrag: Interactive parameter space exploration via image-space
+dragging. IEEE Transactions on Visualization and Computer Graphics,
+31(1):624–634, 2025. doi: 10.1109/TVCG.2024.3456338 2
+[34] K. Liu, F. Zhan, M. Xu, C. Theobalt, L. Shao, and S. Lu. StyleGaussian:
+Instant 3D style transfer with Gaussian splatting. In Proceedings of ACM
+SIGGRAPH Asia Technical Communications, pp. 21:1–21:4, 2024. doi:
+10.1145/3681758.3698002 9
+[35] Y . Liu, B. Hu, C.-K. Tang, and Y .-W. Tai. SANeRF-HQ: Segment anything
+for NeRF in high quality. In Proceedings of IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pp. 3216–3226, 2024. doi: 10.
+1109/CVPR52733.2024.00310 5
+[36] A. Lu, C. J. Morris, D. S. Ebert, P. Rheingans, and C. D. Hansen. Non-
+photorealistic volume rendering using stippling techniques. InProceedings
+of IEEE Visualization Conference , pp. 211–218, 2002. doi: 10.1109/
+VISUAL.2002.1183777 1, 2
+[37] Y . Lu, P. Gu, and C. Wang. FCNR: Fast compressive neural representation
+of visualization images. In Proceedings of IEEE VIS Conference (Short
+Papers), pp. 31–35, 2024. doi: 10.1109/VIS55277.2024.00014 2
+[38] J. Ma, Y . He, F. Li, L. Han, C. You, and B. Wang. Segment anything
+in medical images. Nature Communications, 15(1):654, 2024. doi: 10.
+1038/s41467-024-44824-z 2
+[39] R. A. Newcombe, S. Izadi, O. Hilliges, D. Molyneaux, D. Kim, A. J.
+Davison, P. Kohi, J. Shotton, S. Hodges, and A. Fitzgibbon. KinectFusion:
+Real-time dense surface mapping and tracking. In Proceedings of IEEE
+International Symposium on Mixed and Augmented Reality, pp. 127–136,
+2011. doi: 10.1109/ISMAR.2011.6092378 13
+[40] S. Niedermayr, C. Neuhauser, K. Petkov, K. Engel, and R. Westermann.
+Application of 3D Gaussian splatting for cinematic anatomy on consumer
+class devices. In Proceedings of Vision, Modeling, and Visualization, pp.
+1–13, 2024. doi: 10.2312/vmv.20241195 1, 2, 3, 4, 13
+[41] S. Niedermayr, J. Stumpfegger, and R. Westermann. Compressed 3D
+Gaussian splatting for accelerated novel view synthesis. In Proceedings of
+IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp.
+10349–10358, 2024. doi: 10.1109/CVPR52733.2024.00985 9
+[42] O. Patashnik, Z. Wu, E. Shechtman, D. Cohen-Or, and D. Lischinski. Style-
+CLIP: Text-driven manipulation of StyleGAN imagery. In Proceedings of
+IEEE/CVF International Conference on Computer Vision, pp. 2065–2074,
+2021. doi: 10.1109/ICCV48922.2021.00209 2
+[43] A. Radford, J. W. Kim, C. Hallacy, A. Ramesh, G. Goh, S. Agarwal,
+G. Sastry, A. Askell, P. Mishkin, J. Clark, et al. Learning transferable
+visual models from natural language supervision. In Proceedings of
+International Conference on Machine Learning, pp. 8748–8763, 2021. 1,
+2
+[44] F. Remondino and S. El-Hakim. Image-based 3D modelling: A review.
+The Photogrammetric Record, 21(115):269–291, 2006. doi: 10.1111/j.
+1477-9730.2006.00383.x 2
+[45] R. Rombach, A. Blattmann, D. Lorenz, P. Esser, and B. Ommer. High-
+resolution image synthesis with latent diffusion models. In Proceedings of
+IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp.
+10674–10685, 2022. doi: 10.1109/CVPR52688.2022.01042 1, 2
+[46] V . Rong, J. Chen, S. Bahmani, K. N. Kutulakos, and D. B. Lindell. GSTex:
+Per-primitive texturing of 2D Gaussian splatting for decoupled appearance
+and geometry modeling. arXiv preprint arXiv:2409.12954, 2024. doi: 10.
+48550/arXiv.2409.12954 2
+[47] M. Sainz and R. Pajarola. Point-based rendering techniques. Computers
+& Graphics, 28(6):869–879, 2004. doi: 10.1016/j.cag.2004.08.014 2
+[48] N. Shi, J. Xu, H. Li, H. Guo, J. Woodring, and H.-W. Shen. VDL-Surrogate:
+A view-dependent latent-based model for parameter space exploration of
+ensemble simulations. IEEE Transactions on Visualization and Computer
+Graphics, 29(1):820–830, 2023. doi: 10.1109/TVCG.2022.3209413 2
+[49] D. Silver and X. Wang. Tracking and visualizing turbulent 3D features.
+IEEE Transactions on Visualization and Computer Graphics, 3(2):129–
+141, 1997. doi: 10.1109/2945.597796 11
+[50] K. Simonyan and A. Zisserman. Very deep convolutional networks for
+large-scale image recognition. In Proceedings of International Conference
+on Learning Representations, pp. 1–14, 2015. doi: 10.48550/arXiv.1409.
+1556 2
+[51] H. Son, J. Noh, S. Jeon, C. Wang, and W.-K. Jeong. MC-INR: Efficient
+encoding of multivariate scientific simulation data using meta-learning
+and clustered implicit neural representations. In Proceedings of IEEE VIS
+Conference (Short Papers), 2025. Accepted. 2
+[52] Y . Song, H. Lin, J. Lei, L. Liu, and K. Daniilidis. HDGS: Textured
+2D Gaussian splatting for enhanced scene rendering. arXiv preprint
+arXiv:2412.01823, 2024. doi: 10.48550/arXiv.2412.01823 2
+[53] D. Svitov, P. Morerio, L. Agapito, and A. Del Bue. BillBoard Splatting
+(BBSplat): Learnable textured primitives for novel view synthesis. arXiv
+preprint arXiv:2411.08508, 2024. doi: 10.48550/arXiv.2411.08508 2
+[54] K. Tang and C. Wang. ECNR: Efficient compressive neural representation
+of time-varying volumetric datasets. In Proceedings of IEEE Pacific Visu-
+alization Conference, pp. 72–81, 2024. doi: 10.1109/PACIFICVIS60374.
+2024.00017 2
+[55] K. Tang and C. Wang. STSR-INR: Spatiotemporal super-resolution for
+time-varying multivariate volumetric data via implicit neural representa-
+tion. Computers & Graphics, 119:103874, 2024. doi: 10.1016/J.CAG.
+2024.01.001 2
+[56] K. Tang and C. Wang. StyleRF-V olVis: Style transfer of neural radiance
+fields for expressive volume visualization.IEEE Transactions on Visualiza-
+tion and Computer Graphics, 31(1):613–623, 2025. doi: 10.1109/TVCG.
+2024.3456342 1, 2, 4, 5, 6, 8
+[57] K. Tang, S. Yao, and C. Wang. iVR-GS: Inverse volume rendering for
+explorable visualization via editable 3D Gaussian splatting. IEEE Trans-
+actions on Visualization and Computer Graphics, 31(6):3783–3795, 2025.
+doi: 10.1109/TVCG.2025.3567121 1, 2, 3, 4, 13
+[58] A. Tikhonova, C. D. Correa, and K.-L. Ma. Explorable images for visualiz-
+ing volume data. In Proceedings of IEEE Pacific Visualization Symposium,
+pp. 177–184, 2010. doi: 10.1109/PACIFICVIS.2010.5429595 2
+[59] A. Tikhonova, C. D. Correa, and K.-L. Ma. An exploratory technique for
+coherent visualization of time-varying volume data. Computer Graphics
+Forum, 29(3):783–792, 2010. doi: 10.1111/j.1467-8659.2009.01690.x 2
+[60] A. Tikhonova, C. D. Correa, and K.-L. Ma. Visualization by proxy:
+A novel framework for deferred interaction with volume data. IEEE
+Transactions on Visualization and Computer Graphics, 16(6):1551–1559,
+2010. doi: 10.1109/TVCG.2010.215 2
+[61] C. Vachha and A. Haque. Instruct-GS2GS: Editing 3D Gaussian splats
+with instructions. https://instruct-gs2gs.github.io/, 2024. 7
+[62] C. Wang and J. Han. DL4SciVis: A state-of-the-art survey on deep
+learning for scientific visualization. IEEE Transactions on Visualization
+and Computer Graphics, 29(8):3714–3733, 2023. doi: 10.1109/TVCG.
+2022.3167896 2
+[63] Q. Wu, J. M. Esturo, A. Mirzaei, N. Moenne-Loccoz, and Z. Gojcic.
+3DGUT: Enabling distorted cameras and secondary rays in Gaussian
+splatting. arXiv preprint arXiv:2412.12507, 2024. doi: 10.48550/arXiv.
+2412.12507 2
+[64] T.-X. Xu, W. Hu, Y .-K. Lai, Y . Shan, and S.-H. Zhang. Texture-GS:
+Disentangling the geometry and texture for 3D Gaussian splatting editing.
+In Proceedings of European Conference on Computer Vision, pp. 37–53,
+2024. doi: 10.1007/978-3-031-72698-9_3 13
+[65] M. Yang, K. Tang, and C. Wang. Meta-INR: Efficient encoding of volumet-
+ric data via meta-learning implicit neural representation. In Proceedings of
+IEEE Pacific Visualization Conference (Visualization Notes), pp. 246–251,
+2025. doi: 10.1109/PacificVis64226.2025.00030 2
+[66] S. Yao, J. Han, and C. Wang. GMT: A deep learning approach to general-
+ized multivariate translation for scientific data analysis and visualization.
+Computers & Graphics, 112:92–104, 2023. doi: 10.1016/J.CAG.2023.04.
+002 2
+[67] S. Yao, Y . Lu, and C. Wang. ViSNeRF: Efficient multidimensional neural
+radiance field representation for visualization synthesis of dynamic volu-
+metric scenes. In Proceedings of IEEE Pacific Visualization Conference,
+pp. 235–245, 2025. doi: 10.1109/PacificVis64226.2025.00029 2
+[68] S. Yao and C. Wang. ReV olVE: Neural reconstruction of volumes for
+visualization enhancement of direct volume rendering. Computers &
+Graphics, 2025. Accepted. 2
+[69] S. Yao and C. Wang. V olSegGS: V olumetric segmentation of dynamic
+visualization scenes using deformable Gaussian splatting. IEEE Transac-
+tions on Visualization and Computer Graphics, 32(1), 2026. Accepted.
+9
+[70] C. Ye, L. Qiu, X. Gu, Q. Zuo, Y . Wu, Z. Dong, L. Bo, Y . Xiu, and
+X. Han. StableNormal: Reducing diffusion variance for stable and sharp
+normal. ACM Transactions on Graphics, 43(6):250:1–250:18, 2024. doi:
+10.1145/3687971 2
+[71] K. Zhang, N. Kolkin, S. Bi, F. Luan, Z. Xu, E. Shechtman, and N. Snavely.
+ARF: Artistic radiance fields. In Proceedings of European Conference on
+Computer Vision, pp. 717–733, 2022. doi: 10.1007/978-3-031-19821-2_41
+2, 5, 6
+[72] M. Zwicker, H. Pfister, J. van Baar, and M. Gross. EW A volume splatting.
+In Proceedings of IEEE Visualization Conference, pp. 29–538, 2001. doi:
+10.1109/VISUAL.2001.964490 2
+[73] M. Zwicker, H. Pfister, J. van Baar, and M. Gross. Surface splatting. In
+Proceedings of ACM SIGGRAPH Conference, pp. 371–378, 2001. doi: 10.
+1145/383259.383300 2

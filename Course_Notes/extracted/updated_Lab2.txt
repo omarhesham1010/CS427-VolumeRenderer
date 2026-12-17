@@ -1,0 +1,215 @@
+CS 427
+3D visualization
+Week2: Practical
+
+Agenda
+● Discover the fundamental elements of an OpenGL program.
+● Draw a triangle OpenGl.
+Overview of the code
+
+Shaders
+• Shaders are computer programs run by the GPU.
+• Shaders come in a variety of forms, including vertices, tessellation, geometry, computation, 
+and fragments.
+• Without vertex and fragment shaders you cannot develop an OpenGL program.
+• Shaders are brief scripts created in the OpenGL Shading Language (GLSL) and run 
+simultaneously on each vertex and fragment.
+• They can include pixel color setting and vertex modifications.
+• In OpenGL, a vertex shader is a piece of C-like code that modifies a vertex's characteristics 
+according to the GLSL specification. The position, color, and texture coordinates of a 
+vertex can be changed using vertex shaders.
+• A fragment shader determines the colors of each individual fragment. Effects for lighting
+and bump-mapping are applied here.
+
+InitShader
+• Code from the textbook that our graphics applications can use to load and read shaders
+includes two functions:
+static char* readShaderSource(const char* shaderFile)
+GLuint InitShader(const char* vShaderFile, const char* fShaderFile)
+• readShaderSource is a function that reads the shader file and converts it to a string.
+• InitShader is the function that imports and makes use of shaders, and it provides us with an 
+OpenGL program to use.
+• A boilerplate code!  You will include it in all of your projects without modification.
+Libraries used in the code
+• A single library called GL (or OpenGL in Windows) contains all of the OpenGL functions.
+• Names of functions start with the letters gl.
+• We need additional library to interact with the window system and receive input from 
+outside devices for our apps.
+• There is a system-specific library for each major windowing system that acts as the "glue" 
+between the windowing system and OpenGL.
+• The OpenGL Extension Wrangler (GLEW) and the OpenGL Utility Toolkit (GLUT) are two 
+widely accessible libraries that we employ.
+Example Program
+• We'll now walk you through a straightforward program that, when 
+executed, shows a red triangle. 
+• This will assist you in comprehending the fundamental elements of any 
+graphics application.
+• It has the following 4 components: main, init,  display, keyboard
+
+main Function
+• The main function is simply your program
+• glutInit is responsible for initializing the GLUT library, which is 
+responsible for creating a window for us, and passes along any 
+command line arguments
+• glutInitDisplayMode allows you to set the display mode for the 
+application. Parameters include color mode (RGBA or indexed), 
+buffering mode (single or double), and available buffers (i.e., 
+depth)
+• glutInitWindowSize lets you set your window size in pixels
+• glutInitContextVersion lets you choose the OpenGL version
+•
+• glutInitContextProfile lets you choose the OpenGL profile
+• glutCreateWindow finally creates a window with your defined 
+specifications and takes the window name as a parameter
+https://openglbook.com/chapter-1-getting-started.html
+GlutInitDisplayModes Function
+GlutInitDisplayModes parameters:
+○ GLUT_DEPTH enables the usage of the depth buffer, an important
+mechanism in 3D computer graphics. The depth buffer (also called Z-
+buffer) contains the floating point Z-depth information of each pixel
+rendered to the screen. This mechanism is important in the rendering
+of new objects for making sure that they don't overlap any objects that
+are closer to the screen
+○ GLUT_DOUBLE is a flag that enables the usage of double-buffering,
+which is a feature that reduces image flickering.
+○ GLUT_RGBA is a flag that defines the way colours are composited by
+using individual Red, Green, Blue, and Alpha values.
+More on glut functions https://openglbook.com/chapter-1-getting-started.html
+glutInitContextProfile Function
+• glutInitContextProfile lets you choose the OpenGL profile
+• OpenGL version 3.0 introduced deprecation into the specification. When 
+functionality is marked deprecated, it means that this version of OpenGL 
+still supports that functionality, but future versions of 
+OpenGL may remove it.
+• Core profile means OpenGL® minus the deprecated functions.
+• Compatibility profile means OpenGL® with the deprecated functions.
+More on glut functions https://openglbook.com/chapter-1-getting-started.html
+main Function
+• glewInit is responsible for initializing the 
+GLEW library, which gives us access to 
+OpenGL functions
+• init is our initialization function which we 
+will go over in a bit
+• glutDisplayFunc allows us to register a 
+display callback function, which will be 
+called every time the display needs to be 
+refreshed
+• glutKeyboardFunc allows us to register a 
+keyboard callback function, which will be 
+called every time the user presses a key
+• glutMainLoop is the main loop of the 
+program that keeps calling callback 
+functions and process any event
+
+init Function
+• This is the function in which we define the 
+vertices we are going to draw, bind them 
+to the GPU, and load the shaders.
+• In the first line we define the 3 vertices of 
+the triangle we will draw.
+• We then create a vertex array object 
+VAO, which is an object that stores the 
+vertices we want to draw and any 
+associated info.
+• glGenVertexArrays takes the number of 
+VAOs you want to create and their pointers 
+and finds an unused name for it.
+• glBindVertexArray creates the VAO and 
+sets it as active in the OpenGL state.
+
+init Function
+• We then create a vertex buffer object VBO, 
+which is an object that stores certain info (such 
+as vertices) on the GPU memory.
+• glGenBuffers takes the number of VBOs you 
+want to create and their pointers and finds an 
+unused name for it
+• glBindBuffer creates the VBO and sets its type, 
+in this case, vertex attribute data
+• glBufferData then allows us to allocate memory 
+on the GPU and store our data on it. It takes the 
+type of data, its size, the data itself, and how
+we plan to use it. GL_STATIC_DRAW indicates 
+that we won’t change the data, and that it will 
+be used for drawing
+
+init Function
+• We then load the shaders using InitShader
+• glUseProgram sets the program to the OpenGL state
+• The last step is to set the vertex attributes to the 
+vertex shader
+• glGetAttribLocation takes the program and the 
+attribute variable name in the shader and returns its 
+location
+• glEnableVertexAttribArray enables the specified 
+attribute
+• glVertexAttribPointer defines the format of the 
+attribute data. It takes the attribute location, 
+number of components, their type, whether to 
+normalize or not, the offset between each value, and 
+where the values start
+• glClearColor simply sets the background color
+
+display Function
+• It is the callback function called whenever the screen is 
+redrawn.
+• glClear clears the specified buffers
+• glDrawArrays renders the data we loaded into the GPU. It 
+takes the drawing mode, the starting index of the data, and 
+the number of indices to be drawn
+• glFlush ensures the program will be rendered without delay
+
+keyboard Function
+• It is the callback function called whenever 
+the users presses a key
+• Glut gives to the function as parameters: 
+the character pressed, the mouse position 
+(x and y) when it was pressed.
+• In this example program, we only defined 
+a single key response; if the user pressed 
+ESC, the program should terminate 
+successfully 
+
+Shaders
+• While we have finished our program, we still haven’t gone through the shaders 
+themselves.
+• In this example, our shaders are as simple as can be
+Fragment ShaderVertex Shader
+Vertex Shader
+• #version simply specifies the minimum GLSL 
+version required by the shader.
+• in is a keyword the specifies we have an attribute 
+input
+• In our case, it is vPosition which we defined in the 
+init function
+• Inside the main function, all we do is specify that 
+the output (gl_position) is the same as vPosition
+
+Fragment Shader
+• Fragment shader should generate the color of each 
+fragment (i.e., pixel).
+• out is a keyword the specifies that this variable shall 
+be outputted from the shader
+• Inside the main function, all we do is specify that all 
+pixels shall be colored red
+• Alternative Sol: 
+Instead of creating an output vector, we could just simply 
+use the internal gl_FragColor, which is a built-in variable
+Colors are normalized from 0 to 1
+Program outcome
+
+Sierpinski Gasket
+• Using all the information you have just learned, 
+you are required to create a program the draws 
+the Sierpinski Gasket.
+• You will be provided with code that generates 
+the vertices of the gasket, so you can focus on 
+the graphics programming aspect.
+
+Supplementary Code
+
+Supplementary Code
+
+Supplementary Code
+
+Supplementary Code

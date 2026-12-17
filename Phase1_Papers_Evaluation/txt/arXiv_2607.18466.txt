@@ -1,0 +1,1703 @@
+ECoNGS: Efficient Compressive Neural Gaussian Splats for
+Volume Visualization
+Kaiyuan Tang and Chaoli Wang
+Abstract—Recent advances in differentiable Gaussian splatting have highlighted the potential of primitive-based approaches as
+alternative scene representations for interactive, high-quality, volume visualization (VolVis) of large datasets. However, the explicit nature
+of current primitive-based methods, combined with isolated optimization for each VolVis scene, results in redundant, non-compact
+representations. We present ECoNGS, an efficient compressive neural Gaussian splatting framework for VolVis scene representation.
+ECoNGS employs lightweight neural networks to dynamically predict implicit, editable Gaussian splats from explicit anchor points,
+effectively combining model compactness and parameter efficiency of implicit representations with high-performance rendering of
+explicit primitives. We explore a joint learning strategy that clusters geometrically similar scenes and shares parameters across
+them, significantly reducing overall training time and model size while maintaining reconstruction fidelity. To achieve a more compact
+scene representation, we further compress the explicit anchor attributes using a neural entropy model that estimates their probability
+distributions, enabling compact storage via entropy coding. We systematically investigate Gaussian initialization strategies and propose
+a simple yet effective scheme tailored for VolVis scenes, improving reconstruction accuracy and accelerating convergence. We evaluate
+ECoNGS qualitatively and quantitatively across various univariate and multivariate VolVis scenes, highlighting its superior performance
+over prior methods in training time, reconstruction quality, and model size. In particular, compared with the prior method iVR-GS,
+ECoNGS improves reconstruction quality by up to 2.2 dB in PSNR while reducing the model size by up to 6.1× and the training time by
+up to5.9×. The code is available athttps://github.com/TouKaienn/ECoNGS.
+Index Terms—Volume visualization, Gaussian splatting, joint learning, compression
+1 INTRODUCTION
+Direct volume rendering (DVR) has long been a key technique in vol-
+ume visualization (V olVis). It generates high-quality rendering images
+by casting rays through the volume, accumulating voxel samples, and
+mapping voxel values to color and opacity via user-defined transfer
+functions (TFs). Users can interactively adjust the TFs and lighting
+parameters to reveal and analyze the internal structures of complex vol-
+ume datasets. However, despite recent advances in GPU architectures,
+real-time DVR for large-scale volumes remains challenging due to high
+computational costs and memory bandwidth pressure.
+To reduce the cost of DVR for large volumes, recent work has pro-
+posed representing V olVis scenes withnovel view synthesis(NVS)
+models [1, 36, 45, 49, 51, 61–63]. In particular, primitive-based methods
+such as3D Gaussian splatting(3DGS) [26] have shown promising
+results for their superior rendering speed and reconstruction quality
+compared toneural radiance field(NeRF) [35] methods, and further
+extensions have tailored them to V olVis scene representation. For ex-
+ample, Niedermayr et al. [36] proposed leveraging 3DGS to represent
+the V olVis scene in large-scale medical datasets, enabling interactive
+rendering on lightweight mobile devices. However, vanilla 3DGS in-
+herently embeds the preset lighting and TF information into its learned
+representation, thereby making them fixed and non-editable during ren-
+dering. To overcome this limitation, iVR-GS [51] introduces editable
+Gaussian primitives that enable color, opacity, and lighting adjustments
+at inference time. Moreover, it establishes a paradigm for constructing a
+complete V olVis scene by combining multiple basic TF-specific models,
+each corresponding to a disjoint visible region. This paradigm supports
+real-time visualization and interactive editing of the entire V olVis scene.
+Based on iVR-GS, NLI4V olVis [1] and TexGS-V olVis [45] further ex-
+tend the framework by integrating multimodal large language models or
+texture attributes, enabling intuitive interactions and expressive editing
+of the V olVis scene.
+• The authors are with the Department of Computer Science and Engineering,
+University of Notre Dame, Notre Dame, IN 46556, USA.
+• E-mail: {ktang2, chaoli.wang}@nd.edu.
+Manuscript received xx xxx. 202x; accepted xx xxx. 202x. Date of Publication
+xx xxx. 202x; date of current version xx xxx. 202x. For information on
+obtaining reprints of this article, please send e-mail to: reprints@ieee.org.
+Digital Object Identifier: xx.xxxx/TVCG.202x.xxxxxxx
+Despite these advances, existing primitive-based scene representa-
+tions still suffer from several limitations. First, although these methods
+achieve faster optimization and rendering than purely implicit NeRF-
+based models, they often yield significantly larger model sizes due to
+their explicit nature. Second, existing approaches treat each V olVis
+scene representation as an independent optimization task, ignoring
+the inherent correlations among V olVis scenes, resulting in relatively
+slow convergence and redundant parameter structures. Third, many
+V olVis images contain limited or homogeneous textures, making it
+difficult for conventionalstructure-from-motion(SfM) tools, such as
+COLMAP [39], to extract reliable 3D point clouds for initializing Gaus-
+sian primitives, forcing most primitive-based methods to start from
+random point clouds and resulting in inefficient, unstable training.
+To respond, we propose ECoNGS, an Efficient Compressive Neural
+Gaussian Splatting framework for V olVis scene representation. To
+reduce redundancy, ECoNGS adopts a hybrid structure consisting of
+anchor pointsand lightweightmultilayer perceptrons(MLPs) that
+predict editable neural Gaussian splats on-the-fly during rendering,
+combining the efficiency ofexplicitmethods with the compactness of
+implicitmodels. We further integrate aneural entropy modelto com-
+press anchor points, substantially reducing storage costs. To exploit
+correlations across different V olVis scenes, we addressmulti-scene
+modelingthroughjoint learning. ECoNGS captures inter-scene rela-
+tionships and yields more compact, accurate representations by cluster-
+ing similar TF-based scenes and partially sharing parameters among
+them. We study initialization strategies for editable Gaussian prim-
+itives and propose a simple yet effective scheme tailored for V olVis
+scenes that greatly improves convergence speed and reconstruction
+accuracy. The contribution of ECoNGS can be summarized as follows.
+(1) We present ECoNGS, a hybrid neural-explicit Gaussian splatting
+framework that reduces redundancy while preserving training and ren-
+dering efficiency. (2) We introduce a multi-scene joint optimization
+paradigm that leverages correlations among TF-based V olVis scenes
+to improve model compactness and convergence speed. (3) We study
+editable Gaussian initialization for V olVis and propose a lightweight
+yet effective initialization strategy.
+2 RELATEDWORK
+Deep learning in VolVis.Deep learning has emerged as a powerful
+tool in V olVis [52], with recent studies tackling diverse tasks, including
+arXiv:2607.18466v1  [cs.CV]  20 Jul 2026
+group n-1 
+group n+1
+group n
+…
+…
+basic scene 1basic scene 2
+…
+…
+context model probability 
+modeling
+arithmetic 
+encoding
+Bit 
+Stream
+anchor feat ure  !
+!
+ 
+ scaling factors  {"
+!
+, "
+"
+}  
+ 
+offsets  !"
+!
+ 
+ 
+anchor attr ibutes  ! 
+ 
+TF embedding s !!"  
+ 
+explicit
+anchors
+MLPs
+view direction !!"  
+ 
+MLP
+neural editable 
+Gaussians
+!"($%!&,	$%!} 
+ 
+{" !,$ !,%!} 
+ 
+!! 
+ 
+!! 
+ 
+!"
+! 
+ 
+(d) neural entropy coding
+(c) joint learning strategy(b)  dataset generation and clustering
+time-consuming rendering  
+ ❌
+compuationally expensive 
+❌
+(a) raw large-scale volume
+…
+…
+(e) model composition
+=
+! !
+ 
+ 
+real-time rendering 
+ ✅
+computationally efﬁcient 
+✅
+Figure 1: Overview of the ECoNGS framework. (a) Rendering large-scale volumetric data through DVR is computationally expensive. (b) The dataset
+is decomposed into multiple TF-specific basic scenes, which are further clustered based on geometric similarity. (c) During joint learning, neural
+editable Gaussians are decoded from shared MLPs using anchor attributes, TF embeddings, and view directions. (d) A neural entropy model learns
+the probability distributions of explicit anchor attributes and compresses them into compact bitstreams through arithmetic encoding. (e) Finally, all
+trained basic scenes are composed into a complete VolVis scene that supports real-time rendering and interactive visualization.
+data generation [17, 18, 20, 48], compression [16, 33, 47, 50], and neural
+representation [9, 19, 46, 58]. For example, Engel and Ropinski [13]
+used a CNN to predict per-voxel occlusion, enabling more realistic
+volumetric rendering. Han et al. [20] introduced STNet, an end-to-end
+framework for spatiotemporal super-resolution of volumetric data. Lu
+et al. [33] proposed compressive implicit neural representations for
+volumetric scalar fields. Wu et al. [57] developed a distributed neural
+representation for interactive in situ visualization at scale. Chen et
+al. [9] designed an explorable INR to explore ensemble simulations
+across spatial and parameter domains efficiently. Sun et al. [43] pro-
+posed F-Hash to speed up implicit neural representation for encoding
+time-varying volumes. Bi et al. [5] introduced CD-TVD for accurate
+3D super-resolution from scarce samples.
+Beyond that, recent advances have explored V olVis synthesis. For
+instance, Berger et al. [4] introduced a GAN-based framework that
+renders volume images conditioned on viewpoints and TFs. He et
+al. [23] presented InSituNet, a surrogate that maps simulation and visu-
+alization parameters to DVR images for in situ ensemble exploration.
+Shi et al. [41] proposed VDL-Surrogate, which uses view-dependent
+latent encodings for high-quality previews of ensemble results. Li et
+al. [28] introduced ParamsDrag, allowing parameter-space exploration
+by directly dragging visual features in image space.
+Unlike these methods that directly predict visualization images from
+parameters, our approach uses lightweight neural networks to build 3D
+neural Gaussian splats capturing the scene geometry, and renders them
+for real-time visualization.
+Primitive-based differentiable rendering.Early efforts such as
+EW A splatting [68] and point-based rendering [38] laid the foundation
+for primitive-based approaches with efficient splat-based rasterization.
+More recently, Kerbl et al. [26] proposed 3DGS, a differentiable primi-
+tive representation that enables real-time rendering of radiance fields.
+Many follow-up works adapt Gaussian splatting to diverse scenarios.
+For instance, Gao et al. [15] extended 3DGS with BRDF parameters
+to decompose scene lighting. Kocabas et al. [27] developed HUGS
+to represent animatable humans by combining 3DGS with parametric
+body models. Wu et al. [56] proposed 3DGUT, replacing the EWA
+splatting in 3DGS with the unscented transform for distorted cameras
+and rolling-shutter effects.
+3DGS has also inspired a series of follow-up works in V olVis. Tang
+et al. [51] introduced iVR-GS, establishing a V olVis scene representa-
+tion paradigm that optimizes editable Gaussian primitives for disjoint
+basic scenes and composes them into a complete representation for
+real-time exploration. Building on this paradigm, Ai et al. [1] devel-
+oped NLI4V olVis, integrating multi-agent large language models to
+interact with language-augmented editable Gaussian splats. Tang et
+al. [45] introduced TexGS-V olVis, a textured 2DGS framework for
+image- and text-driven non-photorealistic V olVis scene editing. Yao
+and Wang [63] presented V olSegGS, which employs deformable Gaus-
+sian splats for volumetric segmentation of dynamic scenes. Bauer et
+al. [3] proposed GSCache, a radiance caching scheme for interactive
+photorealistic volume path tracing. Dyken et al. [12] proposed VEG, a
+TF-agnostic Gaussian model that encodes the scalar field underlying
+the V olVis scene.
+Similar to iVR-GS [51], we represent a complete V olVis scene by
+optimizing multiple basic scenes, while exploiting neural Gaussian
+representations [31, 32, 34] to remove potential primitive redundancy
+and improve accuracy. Beyond this, we investigate the underexplored
+issues and the relations among various V olVis scenes during training.
+Compared with iVR-GS, ECoNGS improves all four metrics simulta-
+neously, including training time, rendering framerate, reconstruction
+accuracy, and model size, rather than trading one off against another.
+Joint learning.Joint learning trains multiple related tasks or com-
+ponents together in a unified model, sharing information to improve
+performance. For example, Zhang et al. [65] showed that jointly learn-
+ing facial landmark detection with auxiliary tasks, such as head pose
+and attribute estimation, improves robustness to occlusion and pose.
+Zhao et al. [66] built a large-scale multi-objective ranking system with
+a multi-gate mixture-of-experts architecture for multiple, potentially
+conflicting objectives. Wang et al. [53] pre-trained a transformer on
+multiple 3D prediction tasks, including camera, depth, and track estima-
+tion, improving downstream 3D applications. In line with these works,
+ECoNGS shows that jointly optimizing over multiple related V olVis
+scenes reduces parameter redundancy and enables faster training.
+Neural entropy model.Existing V olVis representations often rely
+on vector quantization [36, 51] to reduce the storage size of Gaus-
+sian splats, which is efficient but often introduces noticeable distor-
+tion. In contrast, the image [10, 21, 22, 37] and video [25, 29, 40]
+compression communities have widely adopted neural entropy models
+that learn probability distributions over latent codes for more com-
+pact and adaptive compression. Recently, such neural entropy models
+have also shown their effectiveness for compressing NVS representa-
+tions [7, 8, 30, 54]. Unlike vector quantization used by existing V olVis
+methods [36,51], this work introduces a neural entropy model that com-
+presses explicit anchor attributes with minimal distortion and shares
+them across jointly learned scenes to exploit inter-scene redundancy
+for a more compact representation.
+3 ECONGS
+Figure 1 illustrates the overview of ECoNGS. Our goal is to transform
+the time-consuming rendering of large-scale volumes into a computa-
+tionally efficient process using the proposed scene representation. To
+achieve this, we extract multi-view images and corresponding point
+clouds (Section 3.2) from different basic scenes for optimizing neu-
+ral editable Gaussians (Section 3.3) and group geometrically similar
+scenes for joint learning (Section 3.4). In addition, to further reduce the
+size of the explicit model components, we apply neural entropy coding
+(Section 3.5) to compress the anchor attributes. Finally, all trained basic
+scenes are composited to form a complete V olVis scene representation
+that supports real-time, efficient rendering.
+3.1 Preliminaries
+3D Gaussian splatting.3DGS [26] represents a scene using a collec-
+tion of explicit 3D Gaussian primitives, each associated with a set of
+differentiable attributes that can be rendered efficiently through tile-
+based rasterization. Given the position attributex g of one Gaussian
+point, it can be defined as
+G(x) =e − 1
+2 (x−xg)⊤Σ−1(x−xg),(1)
+wherexis an arbitrary 3D position and Σ denotes the covariance matrix
+of the Gaussian primitive. To ensure positive semi-definiteness during
+optimization, Σ is formulated by two scaling and rotation matrices that
+are parameterized by a scaling factorsand a quaternion rotation vector
+q, respectively.
+Unlike the original volumetric representation, 3DGS can efficiently
+render the scene via tile-based rasterization rather than computation-
+intensive ray marching. Specifically, 3D Gaussian primitivesG(x) are
+first transformed to 2D Gaussians G′(x′) on the image plane following
+the projection process described in EW A volume splatting [68]. Then
+the pixel colorC (x′) at 2D position x′ is determined by employing
+α-blending to the colorcand opacity o attributes of N depth-sorted
+layered 2D Gaussians. i.e.,
+C(x′) = ∑
+i∈N
+ciαi
+i−1
+∏
+j=1
+(1−α j),α i =o iG′
+i(x′),(2)
+wherecis modeled by a set ofspherical harmonics(SH) parameters.
+By using the differentiable rasterizer, all attribute values {xg,q,s,o, c}
+are learnable and optimized via training-view reconstruction.
+Editable Gaussians for explorable VolVis.Directly applying
+3DGS to fit V olVis scenes bakes the TFs (color and opacity) and lighting
+conditions into the Gaussian primitive representation, rendering them
+uneditable during visualization and severely limiting interactive volume
+exploration. To overcome this limitation, several studies [1, 45, 51] rep-
+resent V olVis scenes using editable Gaussian primitives that decouple
+color and lighting information during training, thereby enabling color,
+opacity, and lighting editing at inference time. Specifically, each ed-
+itable Gaussian, in addition to the existing geometry-related attributes
+{xg,q,s,o} for vanilla 3DGS, is equipped with a set of differentiable
+shading-related attributes {∆c,nnn,k a,k d,k s,β} . Among them, ∆cde-
+notes the offset color, which, together with a learnable palette color
+cp shared by all Gaussians within a basic scene, represents the diffuse
+color of each Gaussian. The attribute nnn encodes the normal direction,
+while ka, kd, ks, and β correspond to the ambient, diffuse, specular,
+and shininess coefficients in the Blinn-Phong shading model [6]. By
+optimizing these shading attributes during training, various editing op-
+erations can be achieved at inference time: adjusting the shared palette
+colorc p changes the color of the basic scene, scaling o modifies its
+opacity, and altering the light source position or scaling ka, kd, ks, and
+β enables intuitive control over the lighting direction and intensity
+through the Blinn-Phong model.
+3.2 Sparse Point Cloud Extraction
+Traditional SfM methods (e.g., COLMAP [39]) provide sparse point
+clouds to initialize 3D Gaussians with reliable geometric priors. How-
+ever, they often fail in V olVis scenes due to textureless regions and a
+lack of feature correspondences, while their bundle adjustment is com-
+putationally intensive. Since the original volumetric data are available,
+we directly extract a sparse point cloud from the volume for initializa-
+tion. Specifically, we select voxels with nonzero opacity values and
+retain their colors according to the TF mappings. For efficiency, we
+subsample the volume to a volume of <256 3 and randomly select no
+more than 10k opaque voxels, ensuring the entire extraction completes
+in under one second with negligible overhead.
+3.3 Neural Editable Gaussian Representation
+Building on the hybrid neural Gaussian design [31, 32, 34], we develop
+ECoNGS with neural editable Gaussians for scene representation, re-
+ducing potential parameter redundancy while preserving fast training
+and inference. The core idea of the neural-editable Gaussian repre-
+sentation is to model the scene usinganchor pointsthat distribute
+local, editable Gaussians. In particular, we parameterize each anchor
+point with a unique spatial positionx a ∈R 3 and anchor attributes
+AAA={f ff a ∈R 50,llls ∈R 3,lllr ∈R 3,∆xg ∈R 3K}, where each component
+represents anchor feature, anchor scaling factors for scale and rotation,
+as well as position offsets for K neighboring editable Gaussians of the
+anchor, respectively. Before training, we initialize the anchor points
+according to the sparse point cloud described in Section 3.2. The point
+positions within the sparse point cloud are utilized to initializex a, and
+we assign the average color of points to palette colorc p.
+During training and inference, the attribute values described in Sec-
+tion 3.1 of the K local editable Gaussians can be derived from their
+anchor point. Given an anchor point atx a, the positions for each of its
+Ksurrounding neural editable Gaussians can be determined as
+{xg
+0, . . . ,xg
+K−1}=x a +{∆x g
+0, . . . ,∆xg
+K−1} ·llls.(3)
+For other attributes, we decode them with the anchor featurefff a and four
+lightweight MLPs (two layers with 50 hidden dimensions), denoted
+as Fo, Fcov, Fs, and Fn, responsible for decoding opacity o, covariance
+matrix (sandq), shading attribute {∆c,k a,k d,k s,β} , and normal nnn,
+respectively. For example, given one camera positionx c and anchor
+positionx a, the opacity values for K local editable Gaussians can be
+calculated as
+{o0, . . . ,oK−1}=F o (fff a,v CA,fff TF),v CA = xa −x c
+∥xa −x c∥2
+,(4)
+wherev CA denotes the normalized viewing direction from the camera
+to the anchor and fff TF is a TF embedding vector (refer to Section 3.4).
+The covariance matrix and shading attribute are similarly derived with
+Fcov, and Fs, except that the decoding results from Fcov are further
+scaled by anchor scaling factors llls and lllr to obtain the final scaling
+sand quaternion rotationq. After decoding all attributes, the final
+color of each neural editable Gaussian can be computed through the
+Blinn-Phong shading model, which is the sum of ambient (ca), diffuse
+(cd), and specular (cs) colors. We assume the specular lighting color
+is white, given the light directiond, offset color ∆c, and the viewing
+directionv CG from the camera to each Gaussian primitive. These three
+color terms are decided as
+ca =k a 
+cp +∆c
+
+,(5a)
+cd =k d 
+cp +∆c
+
+|n·d|,(5b)
+cs =
+(
+ks|n· vCG+d
+|vCG+d| |β ,if|n·d|>0
+0,otherwise (5c)
+All neural-editable Gaussians are then rasterized in the same way
+as in 3DGS [26]. It is worth noting that, although attributes such as
+opacity are typically view-independent in other methods (e.g., [26,
+35]), we include the viewing direction as an input to the decoding
+MLPs, as we find that the view-dependent neural editable Gaussians
+are more expressive and can achieve higher reconstruction accuracy
+(refer to Section 4.5). During optimization, we prune and grow anchor
+points based on their gradients and the corresponding opacity values
+of editable Gaussians, following the densification strategy of Scaffold-
+GS [32]. Because the attribute values of the K local editable Gaussians
+of each anchor are decoded on the fly from one compact anchor feature
+and shared lightweight MLPs, rather than each Gaussian storing its full
+attribute set explicitly, this design helps reduce parameter redundancy
+while preserving fast rendering.
+3.4 Joint Learning
+Given the formulation of neural editable Gaussians, when we train
+separate models to fit different V olVis scenes from the same volume
+data, we observe that the anchor features corresponding to scenes with
+similar spatial geometric distributions tend to exhibit similar values. As
+illustrated in Figure 2, the anchor features of the yellow and blue basic
+scenes, which occupy similar spatial regions, show a significant degree
+of overlap in the 2D projection of corresponding anchor features. This
+observation motivates us to treat the modeling of multiple V olVis scenes
+as a joint learning problem. That is, we jointly optimize multiple related
+V olVis scene models with partial parameter sharing to exploit inter-
+scene correlations. Our neural, editable Gaussian formulation keeps the
+anchor points independent within each basic scene while sharing MLPs
+across all jointly learned scenes. In addition, when modeling multiple
+V olVis scenes with shared MLPs, to enable the networks to distinguish
+anchor features originating from different basic scenes, we create an
+additional learnable TF embedding feature fff TF ∈R 50 for each jointly
+learned basic scene. This embedding is concatenated with the original
+inputs defined in Equation 4 and jointly optimized during training.
+(a) basic scenes (b) anchor feature projection
+Figure 2: Visualization of inter-scene anchor feature similarity. (a) Three
+basic scenes from the vortex dataset. (b) UMAP projection of the corre-
+sponding anchor features.
+Given multiple basic scenes, we need a criterion to determine which
+scenes can be jointly learned for neural-editable Gaussians. Since color
+and lighting are decoupled via the shading attributes, the dominant
+factor affecting the parameters is geometry. We therefore use the sparse
+point clouds from Section 3.2 for clustering similar scenes. Before
+optimization, we compute pairwise Chamfer distances between point
+clouds for all basic scenes and apply hierarchical clustering to group
+similar scenes for joint learning. Although the number of pairwise
+comparisons grows quadratically with the number of basic scenes,
+downsampling each point cloud before computing the Chamfer distance
+makes this clustering step negligible compared to the overall training
+cost. By leveraging image data from multiple V olVis scenes during
+training, ECoNGS can achieve faster convergence and more accurate
+reconstruction results. Meanwhile, parameter sharing in joint learning
+further reduces the overall model size and improves inference-time
+parallel efficiency.
+3.5 Neural Entropy Coding with Context Model
+Although the hybrid structure and joint learning strategy of ECoNGS
+can effectively reduce redundant primitives, the remaining explicit
+anchor points can still consume substantial storage space. Entropy
+coding is a promising technique for compressing these attributes by
+exploiting their statistical redundancy, thereby further improving com-
+pactness. Figure 3 shows the statistical distribution of AAA after fitting
+V olVis scenes from the vortex dataset, where all components exhibit
+approximately Gaussian-like distributions. Based on the probability
+distributions, entropy coding employs an entropy encoder (e.g., arith-
+metic encoding [55]) to represent different values with variable-length
+bitstreams in a lossless manner.
+Despite its effectiveness, conventional entropy coding relies on fixed
+probability distributions, which limit its flexibility and often lead to
+suboptimal compression ratios. Therefore, we opt for neural entropy
+coding [8, 10, 29]. In particular, we leverage an auxiliary neural net-
+work, thecontext model, to simultaneously learn the distribution of
+anchor parameters during training and to provide the entropy coder
+with probability estimates at both encoding and decoding times. In
+practice, we adopt BiRF [42] as our context model architecture, which
+incorporates multiple binary hash grids with parameter values either
++1 or -1 and a shallow MLP for decoding the aggregated hash feature.
+The context model takes the anchor positionx a as input and outputs
+a set of values that model the probability distribution for the anchor
+attributes. The context model is shared across all V olVis scenes during
+joint learning to exploit inter-scene correlations, as with lightweight
+MLPs.
+Figure 3: Statistical analysis for the distribution of the anchor attribute
+values on the vortex dataset. All attributes demonstrate statistical Gaus-
+sian distributions. Note that we define the scaling factors llls and lllr after
+the sigmoid activation, so only one side is shown, and we scale them by
+100 for better visualization.
+The entropy coder can only encode discrete values. Therefore, we
+must quantize continuous attribute values to finite sets before process-
+ing. To enable backpropagation, we implement the quantization process
+by injecting noise during training and rounding during inference, as
+described in [2, 8, 29]. Given i-th anchor AAAi located atx a, for any
+component fff i ∈ {fff a
+i ,llls
+i ,lllr
+i ,∆xg
+i } within the anchor, the quantization
+process can be defined as
+ˆfff i =fff i +U
+ 
+− 1
+2 , 1
+2
+
+×q i,for training (6)
+=round(fff i/qi)×q i,for testing (7)
+where U represents uniform sampling, and we compute the actual
+quantization step sizeq i as
+qi =Q×(1+tanh(r i)),(8)
+wherer i is a refinement factor output from the context model for
+adaptively adjusting the predefined quantization step Q. Empirically,
+Q varies across components due to their different numerical scales.
+We set Q as 1, 0.001, 0.001, and 0.2 for attributes fff a, llls, lllr, and
+∆xg, respectively. After quantization during training, the quantized
+anchor attribute ˆfff i substitutes the original ones to achieve quantization-
+aware training. When modeling the probability p( ˆfff i), as all attributes
+in AAA exhibit a Gaussian-like distribution, the context model outputs
+individual mean µµµi and variance σσσ i to formulate respective Gaussian
+distributions N(µµµi,σσσ i). After modeling p( ˆfff i), the bit consumption
+for all anchor attributes can be computed and optimized according to
+their entropy. We define the entropy loss as
+Lentropy = ∑
+fff∈{AAA}
+Na
+∑
+i=1
+
+−log 2 p( ˆfff i)
+
+,(9)
+where Na denotes the number of anchors. The hash grid component in
+the context model can also be optimized for compression. Similarly,
+we can minimize Lhash to reduce the bit consumption of the binary hash
+grids
+Lhash =M + (−log 2(h f )) +M− (−log 2(1−h f )),(10)
+where h f is the occurrence frequency of +1 value, M+ and M− corre-
+spond to the total numbers of +1 and -1 in the hash grids. Reducing
+entropy and hash loss encourages distribution of values within the an-
+chor attribute and a more concentrated hash grid, resulting in less bit
+consumption after encoding at the cost of reconstruction fidelity.
+3.6 Optimization and Coding
+ECoNGS optimization is conducted in two stages, with each stage
+trained for 10,000 iterations. For the first stage, we only optimize the
+anchor point attributes and lightweight MLPs, which is formulated as
+Lstage1 =L rec +λ s
+Ng
+∑
+j
+prod
+ 
+s j
+
+,(11)
+Table 1: Volume datasets for univariate scenes.
+resolution volume size # basic CPU/GPU
+datasetx×y×z(GB) scenes memory (GB)
+argon bubble 2,560×1,024×1,024 10.0 2 26.1/14.3
+combustion (MF) 1,920×2,880×480 9.9 9 24.3/12.4
+ionization (T) 2,400×992×992 8.8 4 22.6/12.1
+supernova 864×864×864 2.4 4 7.5/3.9
+beetle 864×864×494 1.3 1 3.4/2.4
+vortex 512×512×512 0.5 4 3.0/1.4
+Table 2: Volume datasets for multivariate scenes.
+resolution variable # basic CPU/GPU
+datasetx×y×znames scenes memory (GB)
+combustion 1,920×2,880×480 CHI, HR, MF 41 24.3/12.4
+VORT, YOH
+ionization 2,400×992×992 H, H+, He, He+ 24 22.6/12.1
+H2, PD, T
+Tangaroa 600×360×240 ACC, DIV 8 2.6/2.1
+VLM, VTM
+where Ng denotes the number of predicted editable Guassians and
+prod(·) is the product operation for values within a vector. The first
+term Lrec is an image reconstruction loss that combines L1 and SSIM;
+the second term is a scaling regularization term that encourages the
+primitives to be as small as possible to avoid model capacity loss
+caused by too many primitives overlapping. The regularization term
+is controlled with λs, and we set it to 0.001 in our experiments. Once
+the distribution of anchor attribute values stabilizes, we update all
+parameters, including the context model, for the remaining iterations.
+The overall loss for the second stage can be defined as
+Lstage2 =L stage1 +λ e(Lentropy +L hash)/(Na ×d AAA),(12)
+where dAAA is the sum of all anchor attribute dimensions and λe are
+trade-off hyperparameters to balance reconstruction fidelity and model
+compactness. To stabilize the early optimization, we turn off the uni-
+form noise of Equation 6 during the first 3,000 iterations and enable it
+afterward.
+At the encoding/decoding phase, we first encode/decode the context
+model. Then the anchor attributes are encoded into a binary bitstream
+using an arithmetic encoder based on probabilities estimated by the
+context model. For all MLPs, we store their parameters as 32-bit
+floating-point values.
+4 RESULTS ANDDISCUSSION
+4.1 Experiment Setup
+Training and inference configuration.We implemented ECoNGS
+in PyTorch, using CUDA kernels optimized for efficient rasterization.
+The Adam optimizer was leveraged to update learnable parameters. We
+set the learning rates for the anchor feature, opacity, scaling, rotation,
+and TF embeddings to 0.01 and 0.002, respectively, and decayed them
+exponentially as training progressed. The palette color was updated
+with a fixed learning rate 1×10 −4. We set λe to 0.0001. We set
+the number of neural editable Gaussians derived from each anchor
+point to K=10 . Tables 1 and 2 list all the univariate and multivariate
+datasets used for experiments. We manually set the basic TF for each
+dataset, with appropriate colors and opacities to highlight different
+internal structures. In practice, when a target TF is not known in
+advance, as in iVR-GS [51], users can also select several basic TFs
+whose opacity bumps are non-overlapping in voxel values to cover the
+full scalar range and compose them for exploration. For each scene,
+we applied icosphere sampling to uniformly sample 92 multi-view
+training images within ParaView using the NVIDIA IndeX plugin with
+depth enhancement [67]. During rendering, we added a headlight with
+diverse lighting parameters for each dataset and rendered the images
+with 800×800 resolution.
+All volume datasets were rendered on a high-performance cluster
+utilizing an NVIDIA A40 GPU with 48 GB of memory. We recorded
+CPU/GPU runtime, memory usage, and average DVR rendering FPS
+across various basic scenes. Note that the FPS may vary slightly
+when the rendering TF is adjusted, as different TFs alter the number
+of visible voxels, thereby affecting the ray-integration workload. In
+contrast, the runtime memory remains nearly constant regardless of TF
+changes, since the entire volume and related resources are pre-loaded
+into GPU memory, and the memory footprint is determined by the
+volume resolution rather than the rendered content.
+Baselines and evaluation metrics.We compared ECoNGS with
+three non-compressed and three compressed NVS methods. The non-
+compressed category comprises the NeRF-based method Plenoxels [14],
+vanilla Gaussian method 3DGS [26], and neural Gaussian method
+Scaffold-GS [32]. The compressed methods include CCNeRF [44], a
+tensor-decomposition-based NeRF compression method (we used the
+CCNeRF-CP variant for its compactness); HAC [8], a neural Gaussian
+compression method using neural entropy coding; and iVR-GS [51],
+which prunes and quantizes editable Gaussians for compact scene
+representation. For each univariate or multivariate volume dataset,
+after optimization, we evaluated ECoNGS and other baseline methods
+on 181 unseen testing views that enclose each basic scene. In the
+quantitative analysis, we reported average performances across different
+basic scenes and testing views. In addition to evaluating each basic
+scene, we combined the basic TFs from all basic scenes within a dataset
+to render ground-truth (GT) images of a composed V olVis scene. We
+then assessed the composability of NVS methods by merging the NVS
+models trained on each basic scene. For rendering results of different
+views, we refer readers to the supplementary video. Training and
+inference for all methods were conducted on a local workstation with
+an NVIDIA RTX 4090 GPU. We leveragedpeak signal-to-noise ratio
+(PSNR) andlearned perceptual image patch similarity(LPIPS) [64] to
+measure reconstruction quality.
+4.2 Evaluation on Univariate Datasets
+Quantitative analysis.Table 3 summarizes the average reconstruction
+quality, training time, and model size across all basic scenes for dif-
+ferent methods on four univariate volume datasets. Overall, ECoNGS
+consistently achieves the best reconstruction quality while using a
+noticeably smaller model size than other methods.
+When compared against uncompressed baselines (Plenoxels, 3DGS,
+and Scaffold-GS), our method achieves higher PSNR while using only
+a fraction of the storage. For example, on the vortex dataset, ECoNGS
+surpasses 3DGS by 2.76 dB in PSNR while using over 60× less storage,
+and it renders at over 500 FPS—slower than 3DGS but far exceeding
+Plenoxels and Scaffold-GS. This performance gain can be attributed
+to the hybrid structure and neural entropy coding of ECoNGS, which
+represent multiple local Gaussian primitives with a single compressed
+anchor point, resulting in a more compact scene representation.
+When evaluated against compressed baselines (CCNeRF, HAC, and
+iVR-GS), our method achieves higher PSNR and a smaller model size
+while significantly reducing training time. Compared with iVR-GS,
+the closest competitor in reconstruction quality, ECoNGS improves
+PSNR by 0.9–2.2 dB across all datasets while reducing model size
+by 3.9–6.1× and training time by 2.4–5.7×. HAC, which compresses
+each basic scene independently, fails to exploit cross-scene redundancy,
+resulting in lower compression ratios and noticeable quality degrada-
+tion in complex scenes such as vortex. CCNeRF achieves compact
+models but suffers from limited reconstruction quality and extremely
+slow rendering (below 1 FPS) due to NeRF-based volume sampling.
+Although neural entropy coding introduces additional computational
+overhead during training, joint learning and sparse point cloud initial-
+ization greatly improve parallelism and convergence speed, resulting in
+a substantial reduction in total training time.
+Qualitative analysis.To avoid visual occlusion across different ba-
+sic scenes, we split the basic scenes in each dataset listed in Table 1 into
+two groups for rendering and evaluation, as shown in Figures 4 and 5,
+respectively. The left side of each rendering displays the composed TF,
+with each opacity bump corresponding to the underlying basic TF from
+its respective basic scene.
+In Figure 4, we compare ECoNGS with uncompressed baselines.
+All models render considerably faster than DVR, with 3DGS achieving
+the highest frame rate. This is due to the absence of the Blinn-Phong
+shading model in 3DGS, which makes it slightly faster than ECoNGS.
+In addition, ECoNGS produces models that are much smaller than
+those from other methods. Regarding reconstruction quality, ECoNGS
+Table 3: Comparison of average PSNR (dB), LPIPS, and rendering framerate (FPS), as well as total training time (TT, in minutes) and model size
+(MS, in MB) on four datasets. The best and second-best results are highlighted in bold and underline, respectively.
+dataset method PSNR↑LPIPS↓FPS↑TT↓MS↓ dataset method PSNR↑LPIPS↓FPS↑TT↓MS↓
+combustion(MF)
+Plenoxels 30.28 0.055 25.83 40.88 2,596.10
+ionization(T)
+Plenoxels 29.24 0.069 25.81 17.43 1,231.72
+3DGS 33.86 0.021 741.6823.15 328.50 3DGS 32.43 0.024701.0510.83 140.34
+Scaffold-GS 32.56 0.024 536.68 31.68 91.78 Scaffold-GS 30.99 0.028 464.17 17.35 55.51
+CCNeRF 29.91 0.046 0.77 170.75 24.55 CCNeRF 30.80 0.038 0.75 74.28 10.29
+HAC 32.93 0.024 339.28 80.83 11.43 HAC 31.73 0.027 386.95 38.53 6.25
+iVR-GS 33.35 0.023 133.96 103.32 28.02 iVR-GS 33.43 0.021 124.89 46.33 17.41
+ECoNGS34.70 0.021591.46 18.04 4.94 ECoNGS34.34 0.019548.81 10.36 3.32
+supernova
+Plenoxels 28.65 0.096 25.92 20.39 1,260.84
+vortex
+Plenoxels 31.37 0.054 27.13 18.10 1,144.54
+3DGS 30.77 0.045681.48 11.62166.59 3DGS 33.98 0.020 704.6710.33 126.92
+Scaffold-GS 29.54 0.050 475.27 16.33 56.61 Scaffold-GS 27.14 0.065 515.62 14.82 46.38
+CCNeRF 27.91 0.093 0.62 96.37 10.81 CCNeRF 31.21 0.055 0.60 75.03 10.28
+HAC 30.01 0.048 404.61 39.93 7.44 HAC 26.74 0.071 352.81 36.05 4.87
+iVR-GS 30.52 0.044 128.96 47.23 17.07 iVR-GS 34.54 0.021 171.45 45.83 11.18
+ECoNGS31.55 0.043514.47 13.83 4.40 ECoNGS36.74 0.018590.21 9.32 1.83
+1.8 FPS 
+9.9 GB
+combustion (MF)
+31.36 dB
+272.2 FPS 
+2.59 MB
+30.42 dB
+320.7 FPS
+135.8 MB
+28.88 dB
+193.2 FPS
+42.4 MB
+19.88 dB
+20.6 FPS
+1162 MB
+1.7 FPS
+8.8 GB
+ionization (T)
+34.46 dB
+383.9 FPS
+1.82 MB
+32.31 dB
+549.8 FPS
+51.6 MB
+30.36 dB
+303.1 FPS
+25.7 MB
+26.69 dB
+23.1 FPS
+622.6 MB
+3.9 FPS
+2.4 GB
+supernova
+29.77 dB
+359.6 FPS
+1.77 MB
+29.41 dB
+494.4 FPS
+79.1 MB
+27.28 dB
+300.4 FPS
+25.5 MB
+25.66 dB
+22.4 FPS
+653.2 MB
+9.7 FPS
+512 MB
+vortex
+34.06 dB
+405.9 FPS
+0.99 MB
+31.98 dB
+548.5 FPS
+47.1 MB
+22.48 dB
+339.2 FPS
+21.1 MB
+28.54 dB
+25.8 FPS
+503.7 MB
+(a) GT (b) ECoNGS (c) 3DGS (d) Scaffold-GS (e) Plenoxels
+Figure 4: Comparing scene composing results of four methods w.r.t. GT. While Plenoxels, Scaffold-GS, and 3DGS focus on reconstruction, only
+ECoNGS supports scene editing. The difference image in the bottom-left corner shows the pixel-wise perceptible difference (blue to red indicates low
+to high) in the CIELUV color space.
+ 
+ 1.8 FPS
+9.9 GB
+combustion (MF)
+29.86 dB 
+227.5 FPS
+3.06 MB
+29.20 dB 
+100.6 FPS
+16.7 MB
+23.84 dB 
+89.1 FPS
+6.4 MB
+23.85 dB 
+0.3 FPS
+14.2 MB
+ 
+1.7 FPS
+8.8 GB
+ionization (T)
+31.33 dB 
+365.9 FPS
+1.99 MB
+30.76 dB 
+131.9 FPS
+9.0 MB
+26.69 dB 
+176.6 FPS
+3.25 MB
+27.33 dB 
+0.5 FPS
+5.3 MB
+3.9 FPS
+2.4 GB
+supernova
+30.01 dB
+292.5 FPS
+2.93 MB
+29.90 dB
+126.9 FPS
+9.6 MB
+26.35 dB
+240.6 FPS
+4.5 MB
+23.57 dB
+0.4 FPS
+5.9 MB
+7.6 FPS 
+512 MB
+vortex
+32.92 dB
+419.6 FPS 
+1.05 MB
+32.38 dB 
+129.7 FPS
+8.1 MB
+24.05 dB
+176.3 FPS
+3.4 MB
+24.22 dB
+0.5 FPS
+5.4 MB
+(a) GT (b) ECoNGS (c) iVR-GS (d) HAC (e) CCNeRF
+Figure 5: Comparing scene composing results of four methods w.r.t. GT. CCNeRF and HAC bake TF information and lighting into their representations,
+so they cannot perform scene editing. In contrast, both iVR-GS and ECoNGS enable scene editing.
+achieves visually higher fidelity than other baseline approaches. Plenox-
+els exhibits noticeable blurring of delicate structures due to its limited
+parameter grid resolution. Scaffold-GS tends to overfit some training
+views when the scene is complex, leading to missing content in novel
+views (e.g., vortex), whereas 3DGS, which models view-dependent
+colors via SH coefficients instead of the Blinn-Phong shading model,
+performs less well in specular regions (e.g., the zoom-in areas of super-
+nova and vortex) compared with ECoNGS.
+Figure 5 compares the rendering results of ECoNGS with the com-
+pressed baselines. ECoNGS achieves faster rendering and higher re-
+construction quality while maintaining a smaller model size than all
+baselines. Among the competing methods, CCNeRF, as a NeRF-based
+approach, suffers from noticeable blurring and stripe-like artifacts due
+to low-rank tensor decomposition. Although employing neural Gaus-
+sians and neural entropy coding, HAC exhibits overfitting issues similar
+to those of Scaffold-GS on certain training views. Furthermore, be-
+cause each basic-scene model in HAC is independently compressed,
+redundant parameters across scenes reduce the overall compression
+ratio. While iVR-GS produces results comparable to ECoNGS, the
+zoom-in regions reveal that iVR-GS performs less accurately in spec-
+ular highlights. This difference arises because the shading MLP in
+ECoNGS has greater capacity, enabling finer adjustment of the decoded
+shading attributes and thus more faithful rendering of lighting effects.
+4.3 Iterative Scene Editing
+Like previous methods that represent V olVis scenes with editable Gaus-
+sian primitives, ECoNGS supports real-time editing of color, opac-
+ity, and lighting for V olVis scenes extracted from large-scale volume
+datasets. Figure 6 presents iterative scene editing results on the vortex
+and ionization (T) datasets. After training, users can adjust various
+(a) original scene (b): (a) + opacity change (c): (b) + color change (d): (c) + light mag. change (e): (d) + light dir. change
+(f) selection of basic TFs (g): (f) + light dir. change (h): (g) + light mag. change (i): (h) + opacity change (j): (i) + color change
+Figure 6: Examples of iterative scene editing results with composed ECoNGS models on the vortex and ionization (T) datasets. The light source
+moves from the front to the top of the scene from (d) to (e), and from the front to the right of the scene from (f) to (g).
+combustion (YOH)
+ionization (H)
+Tangaroa (ACC)
+(a) ECoNGS (b) iVR-GS
+Figure 7: Comparing reconstruction results of ECoNGS and iVR-GS
+on multivariate datasets, with difference images shown in the top-right
+corner. ECoNGS achieves 3.8–5.9× faster training and 4.2–6.0× smaller
+model size than iVR-GS across all multivariate datasets.
+rendering settings during inference to achieve desired visualization
+effects and explore different appearance configurations interactively.
+4.4 Evaluation on Multivariate Datasets
+V olVis scenes with similar spatial structures can benefit from joint
+learning, thereby enhancing model performance. This observation also
+holds for multivariate datasets, where different variables often share
+similar geometric and structural patterns. To verify this, we compare
+ECoNGS with iVR-GS, another method based on editable Gaussian
+primitives, on the multivariate datasets. Table 4 reports the quantita-
+Table 4: Average PSNR (dB), LPIPS, rendering framerate (FPS), total
+training time (TT, in hours), and model size (MS, in MB) on multivariate
+datasets. The best results are highlighted in bold.
+dataset method PSNR↑LPIPS↓FPS↑TT↓MS↓
+combustioniVR-GS 32.88 0.035 177.91 7.1 95.79
+ECoNGS34.13 0.030 615.67 1.2 15.99
+ionization iVR-GS 34.84 0.020 172.79 4.0 53.41
+ECoNGS35.60 0.019 590.15 0.7 12.67
+Tangaroa iVR-GS 32.84 0.021 130.66 1.5 33.13
+ECoNGS34.08 0.019 553.74 0.4 5.89
+tive results, showing that ECoNGS consistently outperforms iVR-GS
+across all evaluation metrics. On the largest multivariate combustion
+dataset (41 basic scenes, 5 variables), ECoNGS improves PSNR by
+1.25 dB over iVR-GS while achieving 5.9× faster training and 6.0×
+smaller model size. Similar advantages are observed for multivariate
+ionization and Tangaroa datasets, where ECoNGS consistently delivers
+higher reconstruction quality with significantly reduced training cost
+and storage requirements. Moreover, the performance gap widens as
+the number of basic scenes increases. This improvement stems from
+a larger set of similar basic scenes, enabling joint learning to enhance
+parallel optimization further and reduce redundant primitives. ECoNGS
+also renders 3–4× faster than iVR-GS, thanks to the reduced number
+of anchors from joint learning. Figure 7 presents the corresponding ren-
+dering results, where both ECoNGS and iVR-GS achieve high-fidelity
+reconstructions. However, ECoNGS produces finer local details, a
+smaller model size, and a faster rendering framerate, demonstrating its
+efficiency and scalability for modeling complex multivariate volume
+datasets.
+4.5 Ablation Studies
+Evaluation on point cloud initialization.Before optimization,
+ECoNGS samples a sparse point cloud to initialize the anchor positions
+and partial attributes. We conduct experiments on the beetle dataset to
+investigate how different point cloud generation strategies affect model
+initialization. Tables 5 and 6 report the quantitative results of varying
+initialization settings and the number of sampled points, respectively.
+For initialization attributes, the position is the voxel position, and the
+color for each point is derived from the TF look-up. We observe that
+initializing all attributes yields the best reconstruction performance. We
+further compare against random initialization, the default in 3DGS, at
+varying numbers of sampled points from 1k to 500k. As shown in Ta-
+ble 6, random initialization reconstruction accuracy saturates at around
+32.6 dB PSNR regardless of the point count, whereas our point cloud
+initialization reaches up to 35.96 dB. In addition, Moreover, increasing
+the number of points does not improve reconstruction accuracy but does
+increase the point cloud size. In practice, we retain only 10k points
+to keep the storage overhead negligible while improving reconstruc-
+tion accuracy. Figure 8 illustrates the reconstructed results after 1,000
+iterations and the corresponding training loss curves under different
+initialization strategies. The temporary loss increase at 3,000 iterations
+is caused by adding the uniform quantization noise of Equation 6. It
+can be seen that point cloud initialization with position and color accel-
+erates convergence and yields visually better reconstructions during the
+early training stage, providing a more stable foundation for subsequent
+context model learning.
+Table 5: Average PSNR (dB), LPIPS, and initialization file size (MB) on
+the beetle dataset under different initialization attribute settings.
+setting init file size↓PSNR↑LPIPS↓
+init attributes
+random init 0 32.57 0.033
++ position 0.12 35.88 0.026
++ color 0.1535.96 0.026
+Table 6: Average PSNR (dB), LPIPS, and initialization file size (MB) on
+the beetle dataset under random initialization and our initialization with
+varying numbers of sampled points.
+setting init file size↓PSNR↑LPIPS↓
+500k points random init 0 32.63 0.030
+our init 7.2 35.410.024
+100k points random init 0 32.67 0.031
+our init 1.4 35.59 0.025
+10k points random init 0 32.57 0.033
+our init 0.1535.960.026
+1k points random init 0 32.55 0.034
+our init 0.01 35.88 0.028
+(a) GT (b) with our init (c) with random init
+0 2500 5000 7500 10000 12500 15000 17500 20000
+Iteration
+0.000
+0.005
+0.010
+0.015
+0.020
+0.025
+0.030
+0.035
+0.040
+0.045Loss
+with random init
+with our init
+(d) loss curves
+Figure 8: Comparing different initialization strategies on the beetle
+dataset. (b) and (c) are results from 1,000 iterations using our initializa-
+tion and random initialization. (d) Loss curves of different initialization
+strategies, where our initialization (green curve) converges faster and
+achieves lower loss compared to random initialization (blue curve).
+Evaluation on variant model design.We conduct an ablation study
+on the multivariate combustion dataset to evaluate the contribution of
+different components in the ECoNGS framework. Table 7 reports the
+quantitative results. When the view-directionv CA input is removed
+from the lightweight MLPs, PSNR drops by 0.54 dB, and LPIPS in-
+creases by 30%, while the model size remains comparable, confirming
+that view-dependent decoding is critical for reconstruction accuracy. In
+addition, without joint learning, training time increases by 2.2 ×, the
+total number of anchors grows by 2.5×, and the model size increases
+by 2.9×, demonstrating the effectiveness of joint optimization in accel-
+erating convergence and reducing redundant primitives. Finally, when
+the context model for neural entropy coding is disabled, the model
+size increases by 12.8×, confirming the crucial role of neural entropy
+coding in achieving a compact representation. Overall, these compo-
+nents target complementary aspects of the framework and are therefore
+largely orthogonal: sparse point cloud initialization mainly accelerates
+convergence and improves reconstruction quality while barely affecting
+the model size (Table 5 and Figure 8); joint learning mainly reduces
+the model size and rendering complexity by lowering the number of
+explicit anchors; and the context model mainly compresses the explicit
+anchor attributes, shrinking the model size by over 10×. Consequently,
+point cloud initialization and neural entropy coding can each be ap-
+plied in isolation, whereas joint learning relies on a shared-MLP hybrid
+representation and similar scene clustering based on the point cloud.
+Table 7: Evaluation of the variant model design with the multivariate
+combustion dataset. Average PSNR (dB), LPIPS, rendering framerate
+(FPS), total training time (TT, in minutes), total model size (MS, in MB),
+and total number of anchors are reported.
+model variant PSNR↑LPIPS↓FPS↑TT↓MS↓# anchors
+full ECoNGS 34.13 0.030 615.67 72.0 15.99 415,275
+w/ovCAinput 33.59 0.039 614.82 70.5 15.72 420,822
+w/o joint learning 34.60 0.031 453.36 156.9 45.75 1,049,074
+w/o context model 34.42 0.037 605.66 54.5 205.38 409,398
+101 102
+T otal Model Size (MB)
+29.5
+30.0
+30.5
+31.0
+31.5
+32.0PSNR (dB)
+ECoNGS (Ours)
+HAC
+3DGS
+Scaffold-GS
+iVR-GS
+101 102
+T otal Model Size (MB)
+33.0
+33.5
+34.0
+34.5
+35.0
+35.5
+36.0PSNR (dB)
+101 102
+T otal Model Size (MB)
+0.045
+0.050
+0.055
+0.060
+0.065LPIPS
+101 102
+T otal Model Size (MB)
+0.016
+0.018
+0.020
+0.022
+0.024
+0.026
+0.028
+0.030LPIPS
+supernova ionization
+Figure 9: Rate-distortion curves of different GS-based methods on the
+univariate supernova and multivariate ionization datasets. The total
+model size is shown on a log scale for better visualization.
+4.6 Rate-Distortion Analysis
+To evaluate the tradeoff between model size and reconstruction quality,
+we conduct a rate-distortion analysis by varying the entropy regulariza-
+tion weight λe across five levels: 0.0001, 0.0005, 0.001, 0.005, and 0.01
+for ECoNGS. We then compare it with all GS-based methods, includ-
+ing uncompressed baselines (3DGS and Scaffold-GS), the fixed-rate
+compressed method iVR-GS, and HAC, which also supports tunable
+compression via entropy regularization, on the univariate supernova
+and multivariate ionization datasets. Figure 9 plots the average PSNR
+versus total model size at each compression level. ECoNGS generally
+achieves higher PSNR than HAC at comparable model sizes across
+both datasets. This is largely due to joint learning, which shares MLP
+parameters across basic scenes, thereby reducing redundant anchors.
+At the lowest compression level, ECoNGS also outperforms the uncom-
+pressed 3DGS baseline in PSNR while using a much smaller model.
+Under higher compression, ECoNGS still maintains reasonable recon-
+struction quality, suggesting that neural entropy coding is effective at
+preserving important scene information at lower bitrates.
+5 CONCLUSIONS ANDFUTUREWORK
+We have presented ECoNGS, an efficient compressive neural Gaus-
+sian splatting framework for V olVis. ECoNGS introduces a hybrid
+neural-explicit representation that leverages lightweight MLPs to de-
+code neural editable Gaussians from compact anchor points, greatly
+reducing redundancy while preserving fast training and rendering per-
+formance. Through joint learning strategy and neural entropy coding,
+ECoNGS achieves superior reconstruction quality, smaller model size,
+and faster convergence than existing V olVis scene representation meth-
+ods. In addition, our analysis of point cloud initialization provides
+new insights into the role of geometric priors in accelerating training
+stability and enhancing reconstruction fidelity.
+In the future, we plan to extend ECoNGS to dynamic V olVis scenes
+with shared neural Gaussians across time-varying datasets via a de-
+formation network [59] or 4D Gaussian primitives [60], integrate it
+with multimodal large language models for more expressive scene
+editing and semantic control, and deploy it on resource-constrained or
+immersive platforms such as web and virtual reality environments [24].
+A SCALABILITY OFJOINTLEARNING
+A key advantage of ECoNGS is its ability to jointly learn multiple basic
+scenes. To analyze the scalability of this strategy, we study it from four
+aspects: the effect of the clustering threshold that controls how scenes
+are grouped, the behavior of joint learning across unrelated datasets, the
+clustering overhead as the number of basic scenes grows, and the joint
+learning gain across datasets with different numbers of basic scenes.
+Table 1: Scalability analysis of joint learning on the multivariate com-
+bustion dataset. Average PSNR (dB), LPIPS, total training time (TT, in
+minutes), total model size (MS, in MB), and peak training GPU memory
+(GB) are reported under varying clustering thresholds for scene grouping.
+peak GPU
+threshold # groups PSNR↑LPIPS↓TT↓MS↓memory
+0 41 34.60 0.031 156.9 45.75 6.1
+0.005 19 34.30 0.030 95.8 19.03 12.8
+0.01 10 34.13 0.030 70.5 15.72 16.1
+0.02 7 34.02 0.035 67.6 14.72 23.3
+0.04 3 (OOM) — — — —>24
+Effect of the clustering threshold.Table 1 presents scalability re-
+sults for the multivariate combustion dataset across varying Chamfer
+distance clustering thresholds. A larger threshold groups more basic
+scenes together, reducing the number of jointly trained groups. As the
+clustering threshold increases from 0 to 0.02, the number of groups
+decreases from 41 to 7, resulting in a 2.3× reduction in training time
+and a 3.1× reduction in model size, while PSNR drops slightly. This
+indicates that the shared MLP has sufficient capacity to accommodate
+diverse basic scenes from multivariate volumetric data within each
+group without obvious degradation in quality. However, when the clus-
+tering threshold is set too high (e.g., 0.04) and joint learning is applied
+across more than 20 basic scenes, it becomes difficult to simultaneously
+load all anchor and optimizer parameters, as well as training images,
+into GPU memory, leading to out-of-memory (OOM) errors during
+training. Note that the reported peak GPU memory corresponds to the
+joint training phase, which is the most memory-intensive stage. During
+inference, the rendering cost is significantly lower (less than 2 GB),
+since only the trained model needs to be loaded.
+Table 2: Cross-dataset joint learning. Per-dataset PSNR (dB), LPIPS,
+and total training time (TT, in minutes) are reported.
+PSNR↑LPIPS↓
+training setup beetle argon bubble beetle argon bubble TT↓
+beetle 35.96 — 0.026 — 4.2
+argon bubble — 31.76 — 0.015 4.8
+joint 34.26 16.82 0.027 0.225 5.2
+Cross-dataset joint learning.To further examine the scalability of
+joint learning, we test whether scenes from entirely unrelated datasets
+can be trained together. We jointly train basic scenes from the beetle
+and argon bubble datasets, and compare with training each dataset
+separately. As shown in Table 2, joint learning across unrelated datasets
+results in a degradation in quality. This is because the shared MLPs
+lack the capacity to simultaneously encode fundamentally different
+volume structures, confirming that scene grouping based on Chamfer
+distance is essential for effective joint learning.
+Table 3: Joint learning vs. separate (per-scene) optimization on different
+datasets. Average PSNR (dB), LPIPS, total training time (TT, in minutes),
+total model size (MS, in MB), and total number of anchors are reported.
+dataset # scenes method PSNR↑LPIPS↓TT↓MS↓# anchors↓
+ionization (T) 4 separate34.53 0.01715.9 4.39 98,786joint 34.34 0.01910.36 3.32 55,306
+combustion (MF) 9 separate35.04 0.01934.4 9.93 188,990joint 34.70 0.02118.04 4.94 98,174
+ionization 24 separate35.95 0.01685.2 20.83 515,049joint 35.60 0.01942.8 12.67 257,943
+combustion 41 separate34.600.031 156.9 45.75 1,049,074joint 34.130.030 72.0 15.99 415,275
+Joint learning gain vs. number of basic scenes.To examine how
+the benefit of joint learning depends on the number of basic scenes,
+we further compare joint learning against the separate baseline (each
+basic scene optimized independently with the same hyperparameters)
+on four datasets of increasing scale. Table 3 reports the average PSNR,
+LPIPS, total training time, total model size, and total number of anchors.
+Across all datasets, joint learning substantially reduces training time,
+model size, and the number of anchors while keeping reconstruction
+quality nearly unchanged. These savings grow with the number of basic
+scenes: the training-time reduction increases monotonically from 35%
+(4 scenes) to 48% (9 scenes), 50% (24 scenes), and 54% (41 scenes),
+and the anchor reduction grows from 44% to 60%, since more scenes
+expose more inter-scene redundancy for the shared MLPs and context
+model to exploit. Even when the number of basic scenes is small, joint
+learning still reduces training time, model size, and the number of
+anchors, indicating that the strategy is broadly beneficial rather than
+effective only at the V olVis scene with a large number of basic scenes.
+Table 4: Clustering overhead of joint learning across datasets of increas-
+ing scale. We report the number of basic scenes, clustering time (CT, in
+seconds), and total training time (TT, in minutes).
+dataset # basic scenes CT TT
+vortex 4 0.01 9.3
+Tangaroa 8 0.03 20.9
+ionization 24 0.18 42.9
+combustion 41 0.49 72.0
+Clustering overhead vs. number of basic scenes.Before joint learn-
+ing, we group geometrically similar scenes by computing pairwise
+Chamfer distances between their point clouds and applying hierarchical
+clustering. This step requires a quadratic number of pairwise com-
+parisons in the number of basic scenes. However, the point clouds
+used for clustering and initialization are randomly subsampled to at
+most 10K points, thereby reducing the clustering cost in practice. To
+quantify this overhead, Table 4 reports the clustering time together
+with the total training time for datasets of increasing scale. Even for
+the multivariate combustion dataset with 41 basic scenes, clustering
+completes in less than half a second, accounting for less than 0.02%
+of the total training time. These results indicate that the clustering
+overhead is negligible in our experiments and is well justified by the
+training-time and model-size reductions enabled by joint learning.
+317.5 MB 388.6 MB 296.8 MB 1002.9 MB
+Triangular mesh
+0.65 MB 0.66 MB 0.64 MB 1.57 MB
+ECoNGS
+(a) iso=−0.5 (b) iso=0.0 (c) iso= +0.5 (d) composed
+Figure 1: Comparing ECoNGS with triangular meshes on the isosurface
+extracted from the combustion (MF) volume. (a)–(c) the three basic
+scenes extracted with different isovalues, and (d) is the composed scene.
+ECoNGS preserves high visual quality but is more compact than the
+original triangular mesh representation.
+B EVALUATION ONISOSURFACESCENES
+Beyond volume rendering scenes included in the main paper, ECoNGS
+can also represent isosurface scenes. To understand how ECoNGS
+differs from, and where it improves upon, the conventional approach of
+directly extracting a triangular mesh, we evaluate ECoNGS against the
+triangular mesh solution on the combustion (MF) dataset, extracting
+three isosurfaces at different isovalues over the value range[−1,1] to
+form the basic scenes for comparison. Figure 1 and Table 5 report the
+qualitative and quantitative results, respectively. As shown, ECoNGS
+reconstructs the isosurface scenes with high fidelity while keeping the
+model size small. It therefore serves as a scene representation that is
+far more compact than the triangular meshes extracted directly from
+Table 5: Comparing ECoNGS with triangular mesh on the isosurfaces extracted from the combustion (MF) volume at three isovalues. We report
+the corresponding model size (MB), rendering frame rate (FPS), and render-time GPU/host memory usage (GB) for both methods, as well as the
+number of triangles (in millions) for the triangle mesh, and PSNR (in dB) and LPIPS for ECoNGS. The three basic scenes are trained jointly; each
+basic-scene MS includes the shared decoder MLPs, so all basic model sizes do not sum to the composed MS.
+Triangular mesh ECoNGS
+scene # triangles MS↓FPS↑GPU host PSNR↑LPIPS↓MS↓FPS↑GPU host
+iso=−0.5 17.1 317.5 101 0.31 1.86 36.21 0.014 0.65 468 3.30 7.61
+iso=0.0 20.9 388.6 101 0.33 1.87 34.16 0.016 0.66 470 3.29 7.61
+iso= +0.5 15.9 296.8 100 0.32 1.82 35.63 0.011 0.64 471 3.27 7.60
+composed 53.9 1002.9 101 0.95 4.92 32.20 0.025 1.57 331 3.43 7.63
+Table 6: Average PSNR (dB), LPIPS, total model size (MS, in MB), and
+rendering framerate (FPS) for two fuzzy basic scenes and the composed
+scene of the vortex dataset.
+scene PSNR LPIPS MS FPS
+TF-blue 47.12 0.029 0.33 491
+TF-red 50.77 0.008 0.31 491
+composed 45.84 0.024 0.45 492
+GT
+ECoNGS
+(a) TF-blue (b) TF-red (c) composed
+Figure 2: Novel view synthesis results of ECoNGS on fuzzy VolVis scene
+of the vortex dataset. The difference image in the bottom-right corner
+shows the pixel-wise perceptible difference (blue to red indicates low to
+high) in the CIELUV color space.
+the large-scale volume data. One minor downside is that ECoNGS has
+a slightly higher GPU/host memory footprint during rendering than the
+mesh. However, the memory cost stays roughly constant regardless of
+scene complexity and is negligible on modern GPUs.
+C EVALUATION ONFUZZYVOLVISSCENES
+Unless otherwise specified, all V olVis scenes are rendered using Par-
+aView’s NVIDIA IndeX plugin with depth enhancement [67], which
+provides lighting and clear boundaries for high-quality volume visu-
+alization. However, ECoNGS can also work on fuzzy V olVis scenes.
+To this end, we apply two TFs to the vortex dataset and turn off depth
+enhancement to create fuzzy V olVis scenes. Figure 2 and Table 6
+present the qualitative and quantitative results for the corresponding ba-
+sic scenes and the composed scene. We observe that ECoNGS achieves
+high quality for both basic scenes and the composed scene. Compar-
+ing Table 6 with the reconstruction accuracy of scenes rendered with
+depth enhancement, the metric values for the fuzzy V olVis scene are
+significantly higher. This is mainly because turning off depth enhance-
+ment reduces strong surface-lighting effects and sharp boundary cues,
+thereby alleviating the need to model complex normal-dependent shad-
+ing variations. Consequently, the fuzzy scenes are comparatively easier
+to fit during optimization.
+Table 7: Comparison of ECoNGS and iVR-GS under limited training
+views on the argon bubble dataset. Average PSNR (dB), LPIPS, total
+training time (TT, in minutes), and total model size (MS, in MB) are
+reported under varying training views.
+# views method PSNR↑LPIPS↓TT↓MS↓
+6 iVR-GS 17.31 0.192 15.0 3.63
+ECoNGS 24.07 0.051 4.5 1.42
+12 iVR-GS 25.39 0.034 15.4 3.86
+ECoNGS 25.34 0.035 4.6 1.37
+42 iVR-GS 30.12 0.016 16.2 4.38
+ECoNGS 30.35 0.015 9.3 1.42
+92 iVR-GS 31.30 0.015 15.1 4.25
+ECoNGS 31.76 0.015 9.3 1.27
+(a) ECoNGS (b) iVR-GS
+Figure 3: Comparing ECoNGS and iVR-GS under varying training views
+on the argon bubble dataset. Top to bottom: model trained under 6, 12,
+42, and 92 views.
+Table 8: Average PSNR (dB), LPIPS, rendering framerate (FPS), and
+total model size (MS, in MB) of VEG and ECoNGS on the basic scenes
+and the composed scene of the ionization (T) dataset.
+basic scene composed scene
+method PSNR↑LPIPS↓FPS↑ PSNR↑LPIPS↓FPS↑ MS↓
+VEG [12] 30.38 0.037 496.8 28.94 0.048407.9 3.01
+ECoNGS 34.34 0.019 548.0 33.45 0.024374.9 3.32
+D ROBUSTNESS TOLIMITEDTRAININGVIEWS
+In practical scenarios, the number of available training views may be
+limited due to rendering budget constraints. To investigate the robust-
+ness of ECoNGS under such conditions, we evaluate both ECoNGS and
+iVR-GS with progressively fewer training views on the argon bubble
+dataset. Figure 3 and Table 7 present the qualitative and quantitative
+results. As the number of training views decreases, both methods de-
+grade in quality. However, ECoNGS demonstrates greater robustness
+than iVR-GS, maintaining higher PSNR and lower LPIPS across all
+view settings. This robustness stems from the joint learning mecha-
+nism in ECoNGS, where shared anchor primitives and MLP parameters
+effectively regularize the optimization and prevent overfitting to the
+limited training data. In contrast, iVR-GS, which optimizes each scene
+independently, is more prone to artifacts and missing structures when
+training views are sparse.
+E COMPARISON WITHVOLUMEENCODINGGAUSSIANS
+(a) GT (b) ECoNGS (c) VEG
+Figure 4: Novel view synthesis results of ECoNGS and VEG on the
+ionization (T) dataset.
+Table 9: Ablation on implicit vs. explicit attribute storage on the ionization
+(T) dataset. Average PSNR (dB), LPIPS, rendering framerate (FPS),
+total training time (TT, in minutes), and total model size (MS, in MB) are
+reported.
+variant PSNR↑LPIPS↓FPS↑TT↓MS↓
+ECoNGS34.34 0.019548.81 10.36 3.32
+all explicit 34.01 0.020572.8212.28 5.67
+all implicit 33.79 0.023 519.059.21 2.48
+partial explicit 34.21 0.020 502.73 12.90 3.17
+A concurrent work, volume encoding Gaussians (VEG) [12], can also
+represent the V olVis scene given training images from multiple basic
+scenes. Instead of optimizing a separate model for each basic scene,
+VEG trains a single set of Gaussians, with each Gaussian encoding the
+underlying scalar value, thereby decoupling visual appearance from the
+data representation. The user-defined TF can then be applied at render
+time to map these scalar values to color and opacity. By training on
+multiple basic scenes, a single VEG model can therefore also render
+the composed scene. To compare VEG with ECoNGS, we evaluate
+both on the ionization (T) dataset, using its four basic scenes and two
+composed scenes (each obtained by combining two basic TFs). For a
+fair comparison, we train VEG on the four basic-TF views with Blinn-
+Phong shading to match ECoNGS. Figure 4 and Table 8 report the
+qualitative and quantitative results, respectively. ECoNGS achieves
+substantially higher reconstruction accuracy than VEG on both basic
+and composed scenes. VEG, on the other hand, is slightly more compact
+and renders the composed scene faster, as it maintains only one set of
+Gaussians instead of compositing several. However, the single set of
+Gaussians in VEG is less effective at capturing view-dependent lighting
+and fine structural detail. As shown in Figure 4, VEG reconstructs the
+detailed structures less accurately than ECoNGS, leading to its slightly
+lower visual quality.
+F ABLATION ONIMPLICIT VS. EXPLICITATTRIBUTESTORAGE
+With our ECoNGS method, offset attributes ∆xg are stored explicitly
+and entropy-coded into the bitstream, while shading-related attributes
+{∆c,nnn,k a,k d,k s,β} are predicted implicitly by lightweight MLPs. To
+investigate how this design choice affects performance, we compare
+three variants on the ionization (T) dataset: (1)all explicitstores both
+offsets and shading-related attributes in the bitstream; (2)all implicit
+implicitly encodes all attributes into lightweight MLPs; and (3)partial
+explicitstores both offsets and normals explicitly in the bitstream while
+predicting the remaining attributes via MLPs.
+Table 9 reports the results. ECoNGS achieves the best PSNR and
+LPIPS while maintaining a competitive model size. “All explicit” stores
+all attributes in the bitstream, which incurs the largest model size due
+to the explicitly stored shading-related attributes and yields the low-
+est PSNR, showing that implicit prediction via lightweight MLPs is
+more parameter-efficient for these attributes. “All implicit” achieves
+the smallest model size by encoding all attributes implicitly, but suffers
+the worst reconstruction accuracy, suggesting that MLPs cannot fully
+recover the fine-grained spatial detail captured by explicit offsets. “Par-
+tial explicit” stores normals explicitly, achieving comparable PSNR to
+ECoNGS but at the cost of slower rendering and longer training time.
+These results confirm that the hybrid ECoNGS design, combining ex-
+plicit offsets with implicit shading attributes, achieves the best trade-off
+between compactness and reconstruction quality.
+CUPID
+RPCOM
+(a) GT (b) ECoNGS (c) GT (d) ECoNGS
+Figure 5: Novel view synthesis results of ECoNGS on two unstructured-
+mesh datasets, CUPID (top) and RPCOM (bottom).
+Table 10: Evaluation of ECoNGS on two unstructured-mesh datasets.
+Average PSNR (dB), LPIPS, total model size (MS, in MB), and rendering
+framerate (FPS) are reported.
+dataset PSNR↑LPIPS↓MS↓FPS↑
+CUPID 36.39 0.018 0.64 424.7
+RPCOM 36.30 0.018 0.57 455.6
+G EVALUATION ONUNSTRUCTURED-MESHDATA
+Since ECoNGS operates only on rendered multi-view images and a
+point cloud sampled from the data for initialization, it is agnostic to
+the underlying grid type and can represent scenes built from unstruc-
+tured data equally well. We verify this on two unstructured-mesh
+datasets [11], CUPID and RPCOM, each containing 1,279,375 and
+12,440,366 spatial coordinates, respectively. As shown in Figure 5
+and Table 10, ECoNGS reconstructs both scenes with high fidelity,
+confirming that ECoNGS is compatible and can generalize to scenes
+built from unstructured data without any modification to its pipeline.
+H RENDERINGTIMEBREAKDOWN: 3DGSVS. MLP
+To study how the MLP in ECoNGS affects rendering performance,
+we measure the per-view rendering time and decompose it into two
+parts: the MLP part, which generates neural Gaussians from the anchor
+features, and the Gaussian rasterization part, which includes Blinn-
+Phong shading and rasterization. We include vanilla 3DGS [26] as the
+baseline method for comparison and evaluate over all basic scenes in
+the univariate dataset from the main paper.
+Table 11: Per-view rendering time of ECoNGS and 3DGS on basic
+scenes from different datasets. We report the time for the MLP feedfor-
+ward part (MLP), the Gaussian rasterization part (rastr), and the total
+rendering time (total), all measured in milliseconds.
+dataset method MLP rastr total # G
+ionization (T) 3DGS – 1.43 1.43 105,730
+ECoNGS 1.06 0.76 1.82 97,306
+combustion (MF)3DGS – 1.35 1.35 154,319
+ECoNGS 1.04 0.65 1.69 62,572
+supernova 3DGS – 1.47 1.47 185,046
+ECoNGS 1.16 0.78 1.94 145,359
+vortex 3DGS – 1.42 1.42 134,156
+ECoNGS 1.00 0.69 1.69 70,905
+Table 11 reports the timing results. The MLP feedforward, which
+is absent in vanilla 3DGS, adds computational cost and is the primary
+source of ECoNGS’s rendering overhead. However, this overhead is
+largely offset by the Gaussian rasterization step. Specifically, ECoNGS
+predicts view-dependent opacity via the MLP, allowing Gaussians
+that make negligible contributions to the current view to be culled
+before rasterization. As a result, fewer Gaussians are processed during
+rasterization, making the Gaussian rasterization part faster than that of
+3DGS. Therefore, the additional cost of the MLP is largely offset by
+the reduced rasterization workload, and the overall rendering speed of
+ECoNGS remains only slightly slower than 3DGS while still achieving
+real-time performance. Given the substantially more compact and
+editable representation provided by ECoNGS, this minor overhead is
+negligible for interactive exploration.
+I EVALUATION ONDIFFERENTHYPERPARAMETERSETTINGS
+ECoNGS has two key hyperparameters: the dimension of the per-
+anchor feature fff a and the number of neural Gaussians K decoded
+from each anchor. We study their effects on the supernova dataset by
+varying one hyperparameter at a time while keeping the other at its
+default value used in the paper. Table 12 reports the results. As shown
+in the table, increasing the feature dimension from 50 to 100 yields
+similar reconstruction quality but noticeably increases the model size.
+Increasing K from 10 to 20 slightly improves reconstruction quality,
+but the gain does not offset the larger model size and slower rendering
+speed due to the increased number of decoded Gaussians. On the other
+hand, using a smaller feature dimension or a smaller K leads to lower
+reconstruction quality. Therefore, we choose a feature dimension of
+50 and K=10 as a balanced tradeoff among reconstruction quality,
+compactness, and rendering efficiency.
+Table 12: Average PSNR (dB), LPIPS, model size (MS, in MB), and
+rendering framerate (FPS) for ECoNGS with different hyperparameter
+settings on the basic scenes of the supernova dataset. The best results
+are highlighted in bold.
+hyperparameters value PSNR↑LPIPS↓MS↓FPS↑
+feature dimension
+32 31.25 0.045 3.37 505
+5031.55 0.043 4.40 514
+100 31.510.0437.68 488
+K
+5 31.36 0.046 4.33538
+10 31.55 0.0434.40514
+2031.63 0.0405.24 469
+ACKNOWLEDGMENTS
+This research was supported in part by the U.S. National Science
+Foundation through grants IIS-2101696, OAC-2104158, IIS-2401144,
+and CCF-2550610, and the U.S. Department of Energy through grant
+DE-SC0023145. The authors thank the anonymous reviewers for their
+insightful comments.
+REFERENCES
+[1] K. Ai, K. Tang, and C. Wang. NLI4V olVis: Natural language interaction
+for volume visualization via multi-LLM agents and editable 3D Gaussian
+splatting.IEEE Transactions on Visualization and Computer Graphics,
+32(1):46–56, 2026. doi:10.1109/TVCG.2025.36338881, 2, 3
+[2] J. Ballé, D. Minnen, S. Singh, S. J. Hwang, and N. Johnston. Vari-
+ational image compression with a scale hyperprior.arXiv preprint
+arXiv:1802.01436, 2018. doi:10.48550/arXiv.1802.014364
+[3] D. Bauer, Q. Wu, H. Gadirov, and K.-L. Ma. GSCache: Real-time radiance
+caching for volume path tracing using 3D Gaussian splatting.IEEE
+Transactions on Visualization and Computer Graphics, 32(1):901–911,
+2026. doi:10.1109/TVCG.2025.36346342
+[4] M. Berger, J. Li, and J. A. Levine. A generative model for volume
+rendering.IEEE Transactions on Visualization and Computer Graphics,
+25(4):1636–1650, 2019. doi:10.1109/TVCG.2018.28160592
+[5] C. Bi, X. Gao, J. Deng, G. Li, and J. Han. CD-TVD: Contrastive diffusion
+for 3D super-resolution with scarce high-resolution time-varying data.
+IEEE Transactions on Visualization and Computer Graphics, 32(1):506–
+516, 2026. doi:10.1109/TVCG.2025.36347872
+[6] J. F. Blinn. Models of light reflection for computer synthesized pictures.
+InProceedings of ACM SIGGRAPH Conference, pp. 192–198, 1977. doi:
+10.1145/965141.5638933
+[7] Y . Chen, Q. Wu, M. Harandi, and J. Cai. How far can we compress
+Instant-NGP-based NeRF? InProceedings of IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pp. 20321–20330, 2024. doi:
+10.1109/CVPR52733.2024.019212
+[8] Y . Chen, Q. Wu, W. Lin, M. Harandi, and J. Cai. HAC: Hash-grid as-
+sisted context for 3D Gaussian splatting compression. InProceedings of
+European Conference on Computer Vision, pp. 422–438, 2024. doi: 10.
+1007/978-3-031-72667-5_242, 4, 5
+[9] Y .-T. Chen, H. Li, N. Shi, X. Luo, W. Xu, and H.-W. Shen. Explorable
+INR: An implicit neural representation for ensemble simulation enabling
+efficient spatial and parameter exploration.IEEE Transactions on Vi-
+sualization and Computer Graphics, 31(6):3758–3770, 2025. doi: 10.
+1109/TVCG.2025.35670522
+[10] Z. Cheng, H. Sun, M. Takeuchi, and J. Katto. Learned image compression
+with discretized Gaussian mixture likelihoods and attention modules. In
+Proceedings of IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pp. 7936–7945, 2020. doi: 10.1109/CVPR42600.2020.00796 2,
+4
+[11] Y . J. Cho and H. Y . Yoon. Numerical analysis of the ROCOM boron dilu-
+tion benchmark experiment using the CUPID code.Nuclear Engineering
+and Design, 341:167–175, 2019. doi:10.1016/j.nucengdes.2018.11.00512
+[12] L. Dyken, A. Sewell, W. Usher, N. Debardeleben, S. Petruzza, and S. Ku-
+mar. V olume Encoding Gaussians: Transfer function-agnostic 3D Gaus-
+sians for volume rendering.IEEE Transactions on Visualization and Com-
+puter Graphics, 32(6):4883–4893, 2026. doi: 10.1109/TVCG.2026.3694460
+2, 11, 12
+[13] D. Engel and T. Ropinski. Deep volumetric ambient occlusion.IEEE
+Transactions on Visualization and Computer Graphics, 27(2):1268–1278,
+2020. doi:10.1109/TVCG.2020.30303442
+[14] S. Fridovich-Keil, A. Yu, M. Tancik, Q. Chen, B. Recht, and A. Kanazawa.
+Plenoxels: Radiance fields without neural networks. InProceedings of
+IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp.
+5501–5510, 2022. doi:10.1109/CVPR52688.2022.005425
+[15] J. Gao, C. Gu, Y . Lin, Z. Li, H. Zhu, X. Cao et al. Relightable 3D
+Gaussians: Realistic point cloud relighting with BRDF decomposition and
+ray tracing. InProceedings of European Conference on Computer Vision,
+pp. 73–89, 2024. doi:10.1007/978-3-031-72995-9_52
+[16] J. Han, K. Tang, and C. Wang. MoE-INR: Implicit neural representation
+with mixture-of-experts for time-varying volumetric data compression.
+IEEE Transactions on Visualization and Computer Graphics, 32(1):254–
+264, 2026. doi:10.1109/TVCG.2025.36338932
+[17] J. Han and C. Wang. TSR-TVD: Temporal super-resolution for time-
+varying data analysis and visualization.IEEE Transactions on Visual-
+ization and Computer Graphics, 26(1):205–215, 2020. doi: 10.1109/TVCG.
+2019.29342552
+[18] J. Han and C. Wang. SSR-TVD: Spatial super-resolution for time-varying
+data analysis and visualization.IEEE Transactions on Visualization
+and Computer Graphics, 28(6):2445–2456, 2022. doi: 10.1109/TVCG.2020.
+30321232
+[19] J. Han and C. Wang. CoordNet: Data generation and visualization gen-
+eration for time-varying volumes via a coordinate-based neural network.
+IEEE Transactions on Visualization and Computer Graphics, 29(12):4951–
+4963, 2023. doi:10.1109/TVCG.2022.31972032
+[20] J. Han, H. Zheng, D. Z. Chen, and C. Wang. STNet: An end-to-end
+generative framework for synthesizing spatiotemporal super-resolution
+volumes.IEEE Transactions on Visualization and Computer Graphics,
+28(1):270–280, 2022. doi:10.1109/TVCG.2021.31148152
+[21] D. He, Z. Yang, W. Peng, R. Ma, H. Qin, and Y . Wang. ELIC: Efficient
+learned image compression with unevenly grouped space-channel con-
+textual adaptive coding. InProceedings of IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pp. 5708–5717, 2022. doi: 10.
+1109/CVPR52688.2022.005632
+[22] D. He, Y . Zheng, B. Sun, Y . Wang, and H. Qin. Checkerboard con-
+text model for efficient learned image compression. InProceedings of
+IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp.
+14771–14780, 2021. doi:10.1109/CVPR46437.2021.014532
+[23] W. He, J. Wang, H. Guo, K.-C. Wang, H.-W. Shen, M. Raj et al. InSi-
+tuNet: Deep image synthesis for parameter space exploration of ensemble
+simulations.IEEE Transactions on Visualization and Computer Graphics,
+26(1):23–33, 2020. doi:10.1109/TVCG.2019.29343122
+[24] S. Jeon, K. Tang, C. Wang, and W.-K. Jeong. Super-Gaussian: Interactive
+scene editing for 3D Gaussian splatting and NLI-based volume visualiza-
+tion in virtual reality.IEEE Transactions on Visualization and Computer
+Graphics, 33(1), 2027. Accepted. 9
+[25] Z. Jia, B. Li, J. Li, W. Xie, L. Qi, H. Li et al. Towards practical real-time
+neural video compression. InProceedings of IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pp. 12543–12552, 2025. doi:
+10.1109/CVPR52734.2025.011702
+[26] B. Kerbl, G. Kopanas, T. Leimkühler, and G. Drettakis. 3D Gaussian
+splatting for real-time radiance field rendering.ACM Transactions on
+Graphics, 42(4):139:1–139:14, 2023. doi:10.1145/35924331, 2, 3, 5, 12
+[27] M. Kocabas, J.-H. R. Chang, J. Gabriel, O. Tuzel, and A. Ranjan. HUGS:
+Human Gaussian splats. InProceedings of IEEE/CVF Conference on
+Computer Vision and Pattern Recognition, pp. 505–515, 2024. doi: 10.
+1109/CVPR52733.2024.000552
+[28] G. Li, Y . Liu, G. Shan, S. Cheng, W. Cao, J. Wang et al. ParamsDrag:
+Interactive parameter space exploration via image-space dragging.IEEE
+Transactions on Visualization and Computer Graphics, 31(1):624–634,
+2025. doi:10.1109/TVCG.2024.34563382
+[29] J. Li, B. Li, and Y . Lu. Deep contextual video compression. InProceedings
+of Advances in Neural Information Processing Systems, pp. 18114–18125,
+2021. 2, 4
+[30] L. Liu, Z. Chen, and D. Xu. HEMGS: A hybrid entropy model for 3D
+Gaussian splatting data compression.arXiv preprint arXiv:2411.18473,
+2024. doi:10.48550/arXiv.2411.184732
+[31] S. Liu, J. Ding, J. Yang, and W. Liu. Mixed Gaussian splatting for high-
+quality rendering and reconstruction. InProceedings of IEEE International
+Conference on Acoustics, Speech and Signal Processing, pp. 1–5, 2025.
+doi:10.1109/ICASSP49660.2025.108904022, 3
+[32] T. Lu, M. Yu, L. Xu, Y . Xiangli, L. Wang, D. Lin et al. Scaffold-GS:
+Structured 3D Gaussians for view-adaptive rendering. InProceedings of
+IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp.
+20654–20664, 2024. doi:10.1109/CVPR52733.2024.019522, 3, 5
+[33] Y . Lu, K. Jiang, J. A. Levine, and M. Berger. Compressive neural represen-
+tations of volumetric scalar fields.Computer Graphics Forum, 40(3):135–
+146, 2021. doi:10.1111/cgf.142952
+[34] M. Mihajlovic, S. Prokudin, S. Tang, R. Maier, F. Bogo, T. Tung et al.
+SplatFields: Neural Gaussian splats for sparse 3D and 4D reconstruction.
+InProceedings of European Conference on Computer Vision, pp. 313–332,
+2024. doi:10.1007/978-3-031-72627-9_182, 3
+[35] B. Mildenhall, P. P. Srinivasan, M. Tancik, J. T. Barron, R. Ramamoorthi,
+and R. Ng. NeRF: Representing scenes as neural radiance fields for view
+synthesis. InProceedings of European Conference on Computer Vision,
+pp. 405–421, 2020. doi:10.1007/978-3-030-58452-8_241, 3
+[36] S. Niedermayr, C. Neuhauser, K. Petkov, K. Engel, and R. Westermann.
+Application of 3D Gaussian splatting for cinematic anatomy on consumer
+class devices. InProceedings of International Symposium on Vision,
+Modeling, and Visualization, pp. 1–13, 2024. doi: 10.2312/VMV.20241195
+1, 2
+[37] Z. Pan, K. Tang, J. Xia, Y . Qin, L. Gu, C. Wang et al. SGI: Structured
+2D Gaussians for efficient and compact large image representation. In
+Proceedings of IEEE/CVF Conference on Computer Vision and Pattern
+Recongnition, pp. 12162–12172, 2026. doi:10.48550/arXiv.2603.077892
+[38] M. Sainz and R. Pajarola. Point-based rendering techniques.Computers
+& Graphics, 28(6):869–879, 2004. doi:10.1016/j.cag.2004.08.0142
+[39] J. L. Schönberger and J.-M. Frahm. Structure-from-motion revisited. In
+Proceedings of IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pp. 4104–4113, 2016. doi:10.1109/CVPR.2016.4451, 3
+[40] X. Sheng, J. Li, B. Li, L. Li, D. Liu, and Y . Lu. Temporal context
+mining for learned video compression.IEEE Transactions on Multimedia,
+25:7311–7322, 2023. doi:10.1109/TMM.2022.32204212
+[41] N. Shi, J. Xu, H. Li, H. Guo, J. Woodring, and H.-W. Shen. VDL-Surrogate:
+A view-dependent latent-based model for parameter space exploration of
+ensemble simulations.IEEE Transactions on Visualization and Computer
+Graphics, 29(1):820–830, 2023. doi:10.1109/TVCG.2022.32094132
+[42] S. Shin and J. Park. Binary radiance fields. InProceedings of Advances
+in Neural Information Processing Systems, pp. 1–26, 2023. doi: 10.48550/
+arXiv.2306.075814
+[43] J. Sun, D. Lenz, H. Yu, and T. Peterka. F-Hash: Feature-based hash de-
+sign for time-varying volume visualization via multi-resolution Tesseract
+encoding.IEEE Transactions on Visualization and Computer Graphics,
+32(1):396–406, 2026. doi:10.1109/TVCG.2025.36348122
+[44] J. Tang, X. Chen, J. Wang, and G. Zeng. Compressible-composable NeRF
+via rank-residual decomposition. InProceedings of Advances in Neural
+Information Processing Systems, pp. 14798–14809, 2022. 5
+[45] K. Tang, K. Ai, , J. Han, and C. Wang. TexGS-V olVis: Expressive scene
+editing for volume visualization via textured Gaussian splatting.IEEE
+Transactions on Visualization and Computer Graphics, 32(1):933–943,
+2026. doi:10.1109/TVCG.2025.36346431, 2, 3
+[46] K. Tang, D. Burke, and C. Wang. Lossless-INR: Lossless volumetric
+implicit neural representations. InProceedings of IEEE VIS Conference
+(Short Papers), 2026. Accepted. 2
+[47] K. Tang and C. Wang. ECNR: Efficient compressive neural representation
+of time-varying volumetric datasets. InProceedings of IEEE PacificVis
+Visualization Conference, pp. 72–81, 2024. doi: 10.1109/PACIFICVIS60374.
+2024.000172
+[48] K. Tang and C. Wang. STSR-INR: Spatiotemporal super-resolution for
+time-varying multivariate volumetric data via implicit neural representa-
+tion.Computers & Graphics, 119:103874, 2024. doi: 10.1016/j.cag.2024.
+01.0012
+[49] K. Tang and C. Wang. StyleRF-V olVis: Style transfer of neural radiance
+fields for expressive volume visualization.IEEE Transactions on Visual-
+ization and Computer Graphics, 31(1):613–623, 2025. doi: 10.1109/TVCG.
+2024.34563421
+[50] K. Tang, M. Yang, and C. Wang. EVOLVE: Efficient learned volume
+compression with variable-rate encoding on a cross-domain database.
+IEEE Transactions on Visualization and Computer Graphics, 33(1), 2027.
+Accepted. 2
+[51] K. Tang, S. Yao, and C. Wang. iVR-GS: Inverse volume rendering for
+explorable visualization via editable 3D Gaussian splatting.IEEE Trans-
+actions on Visualization and Computer Graphics, 31(6):3783–3795, 2025.
+doi:10.1109/TVCG.2025.35671211, 2, 3, 5
+[52] C. Wang and J. Han. DL4SciVis: A state-of-the-art survey on deep
+learning for scientific visualization.IEEE Transactions on Visualization
+and Computer Graphics, 29(8):3714–3733, 2023. doi: 10.1109/TVCG.2022.
+31678961
+[53] J. Wang, M. Chen, N. Karaev, A. Vedaldi, C. Rupprecht, and D. Novotný.
+VGGT: Visual geometry grounded transformer. InProceedings of
+IEEE/CVF Conference on Computer Vision and Pattern Recognition, pp.
+5294–5306, 2025. doi:10.1109/CVPR52734.2025.004992
+[54] Y . Wang, Z. Li, L. Guo, W. Yang, A. C. Kot, and B. Wen. ContextGS:
+Compact 3D Gaussian splatting with anchor level context model. In
+Proceedings of Advances in Neural Information Processing Systems, 2024.
+doi:10.48550/arXiv.2450.207212
+[55] I. H. Witten, R. M. Neal, and J. G. Cleary. Arithmetic coding for data
+compression.Communications of the ACM, 30(6):520–540, 1987. doi: 10.
+1145/214762.2147714
+[56] Q. Wu, J. M. Esturo, A. Mirzaei, N. Moënne-Loccoz, and Z. Gojcic.
+3DGUT: Enabling distorted cameras and secondary rays in Gaussian
+splatting. InProceedings of IEEE/CVF Conference on Computer Vision
+and Pattern Recognition, pp. 26036–26046, 2025. doi: 10.1109/CVPR52734.
+2025.024252
+[57] Q. Wu, J. A. Insley, V . A. Mateevitsi, S. Rizzi, M. E. Papka, and K.-L. Ma.
+Distributed neural representation for reactive in situ visualization.IEEE
+Transactions on Visualization and Computer Graphics, 31(9):5199–5214,
+2025. doi:10.1109/TVCG.2024.34327102
+[58] M. Yang, K. Tang, and C. Wang. Meta-INR: Efficient encoding of volumet-
+ric data via meta-learning implicit neural representation. InProceedings
+of IEEE PacificVis Visualization Conference (Visualization Notes), pp.
+246–251, 2025. doi:10.1109/PACIFICVIS64226.2025.000302
+[59] Z. Yang, X. Gao, W. Zhou, S. Jiao, Y . Zhang, and X. Jin. Deformable 3D
+Gaussians for high-fidelity monocular dynamic scene reconstruction. In
+Proceedings of IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pp. 20331–20341, 2024. doi: 10.1109/CVPR52733.2024.01922
+9
+[60] Z. Yang, H. Yang, Z. Pan, and L. Zhang. Real-time photorealistic dynamic
+scene representation and rendering with 4D Gaussian splatting. InPro-
+ceedings of International Conference on Learning Representations, pp.
+1–18, 2024. doi:10.48550/arXiv.2310.106429
+[61] S. Yao, Y . Lu, and C. Wang. ViSNeRF: Efficient multidimensional neural
+radiance field representation for visualization synthesis of dynamic volu-
+metric scenes. InProceedings of IEEE Pacific Visualization Conference,
+pp. 235–245, 2025. doi:10.1109/PacificVis64226.2025.000291
+[62] S. Yao and C. Wang. ReV olVE: Neural reconstruction of volumes for
+visualization enhancement of direct volume rendering.Computers &
+Graphics, 131:104295, 2025. doi:10.1016/j.cag.2025.1042951
+[63] S. Yao and C. Wang. V olSegGS: V olumetric segmentation of dynamic
+visualization scenes using deformable 3D Gaussians.IEEE Transactions
+on Visualization and Computer Graphics, 32(1):407–417, 2026. doi: 10.
+1109/TVCG.2025.36425161, 2
+[64] R. Zhang, P. Isola, A. A. Efros, E. Shechtman, and O. Wang. The unreason-
+able effectiveness of deep features as a perceptual metric. InProceedings
+of IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+pp. 586–595, 2018. doi:10.1109/CVPR.2018.000685
+[65] Z. Zhang, P. Luo, C. C. Loy, and X. Tang. Facial landmark detection
+by deep multi-task learning. InProceedings of European Conference on
+Computer Vision, pp. 94–108, 2014. doi:10.1007/978-3-319-10599-4_72
+[66] Z. Zhao, L. Hong, L. Wei, J. Chen, A. Nath, S. Andrews et al. Rec-
+ommending what video to watch next: A multitask ranking system. In
+Proceedings of ACM Conference on Recommender Systems, pp. 43–51,
+2019. doi:10.1145/3298689.33469972
+[67] L. Zheng, Y . Wu, and K.-L. Ma. Perceptually-based depth-ordering en-
+hancement for direct volume rendering.IEEE Transactions on Visual-
+ization and Computer Graphics, 19(3):446–459, 2013. doi: 10.1109/TVCG.
+2012.1445, 11
+[68] M. Zwicker, H. Pfister, J. van Baar, and M. Gross. EW A volume splatting.
+InProceedings of IEEE Visualization Conference, pp. 29–538, 2001. doi:
+10.1109/VISUAL.2001.9644902, 3

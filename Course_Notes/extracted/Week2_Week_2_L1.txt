@@ -1,0 +1,261 @@
+--- slide 1
+CS427 – 3D VisualizationWeek 2 – Lecture 1
+Fall 2026
+1
+
+
+Assoc. Prof. Mohamed Nagy Saad
+Faculty of Computer Science 
+October University for Modern Sciences and Arts
+(MSA University)
+
+--- slide 2
+--- slide 3
+--- slide 4
+--- slide 5
+--- slide 6
+--- slide 7
+Translation Example
+A translation moves all points in an object along the same straight-line path to new positions.
+The path is represented by a vector, called the translation or shift vector.
+Translation moves the object without deformation (rigid-body transformation).
+
+Week 2
+7
+--- slide 8
+--- slide 9
+Scaling Example
+Find the scaled triangle with vertices A(0, 0), B(1, 1) & C(5, 2) after it has been magnified twice its size.
+Here, 𝑠𝑥 = 2 & 𝑠𝑦 = 2
+Now,    𝐴′ = 𝑆. 𝐴
+Week 2
+9
+--- slide 10
+Scaling Example
+𝐵′ = 𝑆. 𝐵
+
+
+
+𝐶′ = 𝑆. 𝐶
+Week 2
+10
+--- slide 11
+--- slide 12
+Rotation
+2D Rotation
+Rotation axis (for 3D transformations)
+Rotation angle
+rotation point or pivot point (xr,yr)
+
+
+
+Week 2
+12
+--- slide 13
+Rotation
+2D Rotation
+If θ is positive  counterclockwise rotation
+If θ is negative  clockwise rotation
+Remember:
+cos(a + b) = cos a cos b - sin a sin b
+sin(a + b) = sin a cos b + cos a sin b 
+Week 2
+13
+--- slide 14
+Rotation
+2D Rotation
+At first, suppose the pivot point is at the origin
+   x’=r cos(θ+Φ) = r cos θ cos Φ - r sin θ sin Φ
+	   y’=r sin(θ+Φ) = r cos θ sin Φ + r sin θ cos Φ
+   x = r cos Φ, y = r sin Φ
+   x’=x cos θ - y sin θ
+	   y’=x sin θ + y cos θ
+
+Week 2
+14
+--- slide 15
+Rotation
+2D Rotation
+P’=R·P
+Week 2
+15
+--- slide 16
+Rotation
+2D Rotation
+Rotation of a point about any specified position (xr,yr) 
+	x’= (x - xr) cos θ – (y - yr) sin θ + xr
+	y’= (x - xr) sin θ + (y - yr) cos θ + yr
+Rotations also move objects without deformation
+A line is rotated by applying the rotation formula to each of the endpoints and redrawing the line between the new end points
+A polygon is rotated by applying the rotation formula to each of the vertices and redrawing the polygon using new vertex coordinates
+Week 2
+16
+--- slide 17
+--- slide 18
+Rotation Example (1)
+Rotate a triangle A(0, 0), B(2, 2), C(4, 2) about the origin by the angle of 45 degree.
+Solution:
+The given triangle ABC can be represented by a matrix formed from homogenous coordinates of vertices.
+
+
+Week 2
+18
+--- slide 19
+Rotation Example (1)
+Also, we have
+
+
+
+
+
+
+Week 2
+19
+--- slide 20
+Rotation Example (1)
+So, the coordinates of the rotated triangle ABC are
+
+
+
+
+
+Hence the final coordinate points are 𝐴′(0,0), 𝐵′(0,2√2), 𝐶′(√2, 3√2).
+
+
+
+
+
+
+Week 2
+20
+--- slide 21
+--- slide 22
+--- slide 23
+--- slide 24
+--- slide 25
+Rotation Example (2)
+Rotate a triangle (5, 5), (7, 3), (3, 3) about fixed point (5, 4) in counterclockwise by 90 degree.
+Solution:
+The required steps are:
+1. Translate the fixed point to origin.
+2. Rotate about the origin by 90 degree.
+3. Reverse the translation as performed earlier.
+Thus, the composite matrix is given by
+
+
+
+
+
+Week 2
+25
+--- slide 26
+Rotation Example (2)
+Thus, the composite matrix is given by
+
+
+
+
+
+Week 2
+26
+--- slide 27
+Rotation Example (2)
+Hence the required coordinate can be calculated as:
+
+
+
+
+
+Hence, the new required coordinates are (4, 4), (6, 6), (6, 2).
+
+
+Week 2
+27
+--- slide 28
+(Rotation + Scaling) Example 
+Rotate a triangle A(7, 15), B(5, 8) & C(10, 10) by 45 degree clockwise about origin and scale it by (2, 3) about origin.
+Solution:
+The steps required are:
+1. Rotate by 45 clockwise
+2. Scale by 𝑠𝑥 = 2 & 𝑠𝑦 = 3.
+
+Week 2
+28
+--- slide 29
+(Rotation + Scaling) Example 
+Thus, the composite matrix is given by:
+Week 2
+29
+--- slide 30
+(Rotation + Scaling) Example 
+The transformation points are:
+Week 2
+30
+--- slide 31
+Scaling Example (2) 
+A square with vertices A(0, 0), B(2, 0), C(2, 2) & D(0, 2) is scaled 2 units in x & y directions about the fixed point (1, 1). 
+Find the coordinates of the vertices of new square.
+Solution:
+Here,
+𝑠𝑥 = 2 & 𝑠𝑦 = 2
+𝑥𝑓 = 1 & 𝑦𝑓 = 1
+Week 2
+31
+--- slide 32
+Scaling Example (2) 
+Composite matrix is,
+Week 2
+32
+--- slide 33
+Scaling Example (2) 
+Now, the transformation points are:
+Week 2
+33
+--- slide 34
+(Translation +Scaling + Rotation) Example 
+A triangle having vertices A(3, 3), B(8, 5) & C(5, 8) is first translated by 2 units about the origin, then, scaled by 2 about fixed point (5, 6) & finally rotated 90 degree anticlockwise about pivot point (2, 5). 
+Find the final position of triangle.
+Solution:
+Week 2
+34
+--- slide 35
+(Translation +Scaling + Rotation) Example 
+Solution:
+Week 2
+35
+--- slide 36
+(Translation +Scaling + Rotation) Example 
+Composite matrix:
+Week 2
+36
+--- slide 37
+(Translation +Scaling + Rotation) Example 
+Now, the transformation points are:
+Week 2
+37
+--- slide 38
+(Rotation +Scaling) Example (2) 
+Rotate the △ABC by 90° anti-clockwise about (5, 8) and scale it by (2, 2) about (10, 10).
+Solution:
+Step 1:
+T(-5, -8)
+Step 2:
+R(90°)
+Step 3:
+T(5, 8)
+Step 4:
+T(-10, -10)
+Week 2
+38
+Step 5:
+S(2, 2)
+Step 6:
+T(10, 10)
+The composite matrix is given by:
+
+M= T(10,10).S(2,2).T(-10,-10).T(5,8).R(90) .T(-5,-8)
+
+Complete yourself.
+
+--- slide 39
+--- slide 40
