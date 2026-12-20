@@ -1,6 +1,6 @@
 # CS427 - 3D Visualization - Project idea decision
 
-Team: Omar Hesham (247469) + Lekaa (246683) + Hazem Ahmed
+Team: Omar Hesham (247469) + Lekaa (246683) + Hazem Ahmed (241407)
 Course constraints (from Week 1 lecture): OpenGL project (compute shaders, SSBOs, instancing), 3 phases (Week 4, Weeks 8-9, Week 13),
 report (intro, methods, experiments, results, discussion, conclusion), min. 5 papers surveyed, code + readme + test samples, presentation.
 Hardware here: GTX 1060 6GB (OpenGL 4.6, compute shaders OK, no hardware ray tracing).
