@@ -1,6 +1,6 @@
 # CS427 Course Project - Direct Volume Rendering (Checkpoint, Week 10)
 
-Team: Omar Hesham (247469), Lekaa (246683)
+Team: Omar Hesham (247469), Lekaa (246683), Hazem Ahmed
 Topic: Volume Rendering (Medical/Scientific) - see `../Idea_Decision.md`
 
 ## UPDATE (2026-12-15): compute shader + SSBO + instanced rendering - the course's explicit
