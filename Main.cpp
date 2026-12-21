@@ -1,23 +1,7 @@
 // CS427 Project - Direct Volume Rendering via GPU ray marching.
-// freeGLUT + GLEW window, GLM for matrices, InitShader() compiles the shaders.
-//
-// Controls (after the startup benchmark finishes):
-//   Left mouse drag   - orbit camera
-//   Mouse wheel / +/- - zoom
-//   1/2/3/4           - ray-march quality (32/64/128/256 steps)
-//   [ / ]             - shift transfer function
-//   M                 - toggle DVR / iso-surface mode
-//   ; / '             - lower/raise iso-surface threshold
-//   C                 - toggle clipping plane
-//   < / >             - move clipping plane
-//   K                 - cycle empty-space-skip mode (none/sphere/min-max grid)
-//   B                 - toggle brick-grid overlay
-//   ESC               - quit
-//
-// Verification flags:
-//   --snapshot, --snapshot-out=, --snapshot-steps=, --snapshot-tf=,
-//   --snapshot-mode=, --snapshot-clip, --snapshot-bricks,
-//   --skip-mode=, --synthetic, --dataset=
+// Controls: drag=orbit, wheel/+-=zoom, 1-4=quality, []=TF shift, M=iso,
+// ;'=iso threshold, C=clip, <>=move clip, K=skip mode, B=brick overlay, ESC=quit.
+// CLI: --snapshot[-out/-steps/-tf/-mode/-clip/-bricks], --skip-mode=, --synthetic, --dataset=
 
 #include <GL/glew.h>
 #include <GL/freeglut.h>
@@ -82,7 +66,6 @@ static const char* skipModeName(int mode)
     }
 }
 
-// ---------------------------------------------------------------- globals
 static int gWindowW = 900, gWindowH = 700;
 
 static GLuint gProgram = 0;
@@ -108,18 +91,17 @@ static GLint gLocSkipMode = -1, gLocSkipGridN = -1, gLocSkipGridDims = -1;
 
 // Skip mode (key 'K'): 0 = none, 1 = sphere bound, 2 = min-max grid.
 static int gSkipMode = 1;
-static bool gSkipModeExplicit = false; // set once --skip-mode= is used
+static bool gSkipModeExplicit = false;
 
 static float gTFShift = 0.0f;
 
-static int gRenderMode = 0; // 0 = DVR composite, 1 = iso-surface
+static int gRenderMode = 0;
 static float gIsoValue = 0.5f;
 
 static bool  gClipEnabled = false;
 static float gClipOffset = 0.0f;
 static const glm::vec3 kClipNormal(1.0f, 0.0f, 0.0f);
 
-// orbit camera, spherical coordinates around the origin
 static float gAzimuthDeg = 35.0f;
 static float gElevationDeg = 20.0f;
 static float gRadius = 3.0f;
@@ -127,9 +109,8 @@ static bool  gDragging = false;
 static int   gLastMouseX = 0, gLastMouseY = 0;
 
 static const int gStepOptions[4] = { 32, 64, 128, 256 };
-static int gStepIndex = 1; // default 64 steps
+static int gStepIndex = 1;
 
-// --- startup FPS benchmark ---
 static bool  gBenchmarking = true;
 static int   gBenchIndex = 0;
 static int   gBenchFrameCount = 0;
@@ -137,7 +118,7 @@ static int   gBenchPhaseStartMs = 0;
 static const int kBenchPhaseDurationMs = 1500;
 static FILE* gBenchLog = nullptr;
 
-static int gVolumeN = 64; // synthetic volume resolution
+static int gVolumeN = 64;
 
 static int gVolumeNX = 64, gVolumeNY = 64, gVolumeNZ = 64;
 
@@ -175,7 +156,6 @@ static void dumpSnapshotPPM()
     printf("[snapshot] wrote %s (%dx%d)\n", gSnapshotOutName.c_str(), gWindowW, gWindowH);
 }
 
-// ---------------------------------------------------------------- synthetic volume
 // Simple hash-based value noise (textbook: hash 8 lattice corners, trilerp).
 static float hash3(int x, int y, int z)
 {
@@ -298,7 +278,6 @@ static void buildMinMaxGridGPU(int nx, int ny, int nz, int brick,
            outGridNX, outGridNY, outGridNZ, totalBricks * sizeof(uint32_t));
 }
 
-// ---------------------------------------------------------------- real dataset
 // Loads a raw headerless 8-bit volume; empty vector on failure.
 static std::vector<unsigned char> loadRealVolume(const std::string& path, int nx, int ny, int nz)
 {
@@ -319,8 +298,7 @@ static std::vector<unsigned char> loadRealVolume(const std::string& path, int nx
         return {};
     }
 
-    // The raw file only uses the low end of the 8-bit range; rescale to
-    // [0,255] so the transfer function (tuned for a 0-255 phantom) applies.
+    // Rescale measured [min,max] to [0,255] for the transfer function.
     unsigned char lo = 255, hi = 0;
     for (unsigned char v : raw) { lo = std::min(lo, v); hi = std::max(hi, v); }
     printf("[VolumeRenderer] real dataset '%s' loaded: %dx%dx%d voxels, raw range [%d,%d] "
@@ -368,37 +346,24 @@ static std::vector<unsigned char> buildSyntheticVolume(int n)
     return voxels;
 }
 
-// ---------------------------------------------------------------- geometry
-// Unit cube [-1,1]^3, positions only, 36 verts (non-indexed).
 static const float kCubeVerts[] = {
-    // -X
     -1,-1,-1,  -1,-1, 1,  -1, 1, 1,   -1,-1,-1,  -1, 1, 1,  -1, 1,-1,
-    // +X
      1,-1,-1,   1, 1,-1,   1, 1, 1,    1,-1,-1,   1, 1, 1,   1,-1, 1,
-     // -Y
      -1,-1,-1,   1,-1,-1,   1,-1, 1,   -1,-1,-1,   1,-1, 1,  -1,-1, 1,
-     // +Y
      -1, 1,-1,  -1, 1, 1,   1, 1, 1,   -1, 1,-1,   1, 1, 1,   1, 1,-1,
-     // -Z
      -1,-1,-1,  -1, 1,-1,   1, 1,-1,   -1,-1,-1,   1, 1,-1,   1,-1,-1,
-     // +Z
      -1,-1, 1,   1,-1, 1,   1, 1, 1,   -1,-1, 1,   1, 1, 1,  -1, 1, 1,
 };
 
-// Unit wireframe cube [-0.5,0.5]^3, 12 edges as GL_LINES (non-indexed).
 static const float kBrickWireVerts[] = {
-    // bottom face (z = -0.5)
     -.5f,-.5f,-.5f,  .5f,-.5f,-.5f,   .5f,-.5f,-.5f,  .5f, .5f,-.5f,
      .5f, .5f,-.5f, -.5f, .5f,-.5f,  -.5f, .5f,-.5f, -.5f,-.5f,-.5f,
-    // top face (z = +0.5)
     -.5f,-.5f, .5f,  .5f,-.5f, .5f,   .5f,-.5f, .5f,  .5f, .5f, .5f,
      .5f, .5f, .5f, -.5f, .5f, .5f,  -.5f, .5f, .5f, -.5f,-.5f, .5f,
-    // vertical edges
     -.5f,-.5f,-.5f, -.5f,-.5f, .5f,   .5f,-.5f,-.5f,  .5f,-.5f, .5f,
      .5f, .5f,-.5f,  .5f, .5f, .5f,  -.5f, .5f,-.5f, -.5f, .5f, .5f,
 };
 
-// ---------------------------------------------------------------- init
 static int gSkipGridNX = 8, gSkipGridNY = 8, gSkipGridNZ = 8;
 
 static void initVolumeTexture()
@@ -422,8 +387,7 @@ static void initVolumeTexture()
     } else {
         printf("[VolumeRenderer] real dataset uploaded: %dx%dx%d voxels (%.1f KB)\n",
                gVolumeNX, gVolumeNY, gVolumeNZ, voxels.size() / 1024.0f);
-        // The sphere skip only matches the synthetic phantom's shape; "none"
-        // is the honest default here, grid/sphere stay available via key K.
+        // Sphere skip only matches the phantom's shape; default to none.
         if (!gSkipModeExplicit) gSkipMode = 0;
     }
 
@@ -507,8 +471,7 @@ static void init()
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_CULL_FACE);
-    glCullFace(GL_FRONT); // draw back faces only, so the proxy cube still
-                          // renders when the camera is inside the volume
+    glCullFace(GL_FRONT);
     glClearColor(0.07f, 0.09f, 0.14f, 1.0f);
 
     fopen_s(&gBenchLog, "fps_benchmark_results.csv", "a");
@@ -537,7 +500,6 @@ static void init()
     printf("[VolumeRenderer] running startup FPS benchmark (step counts: 32/64/128/256)...\n");
 }
 
-// ---------------------------------------------------------------- camera helpers
 static glm::vec3 cameraPosition()
 {
     float az = glm::radians(gAzimuthDeg);
@@ -548,7 +510,6 @@ static glm::vec3 cameraPosition()
         gRadius * std::cos(el) * std::cos(az));
 }
 
-// ---------------------------------------------------------------- display
 static void display()
 {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -556,9 +517,7 @@ static void display()
 
     glm::vec3 eye = cameraPosition();
     glm::mat4 model = glm::scale(glm::mat4(1.0f), gVolumeAspectScale);
-    glm::vec3 eyeObject = eye / gVolumeAspectScale; // camera into the same
-                                                     // unscaled cube space
-                                                     // the shader marches in
+    glm::vec3 eyeObject = eye / gVolumeAspectScale;
     glm::mat4 view = glm::lookAt(eye, glm::vec3(0.0f), glm::vec3(0, 1, 0));
     glm::mat4 projection = glm::perspective(glm::radians(45.0f),
         (float)gWindowW / (float)gWindowH, 0.1f, 100.0f);
@@ -609,7 +568,6 @@ static void display()
     glutSwapBuffers();
 }
 
-// ---------------------------------------------------------------- idle / benchmark
 static void idle()
 {
     int now = glutGet(GLUT_ELAPSED_TIME);
@@ -642,11 +600,10 @@ static void idle()
     glutPostRedisplay();
 }
 
-// ---------------------------------------------------------------- input
 static void keyboard(unsigned char key, int, int)
 {
     switch (key) {
-    case 27: // ESC
+    case 27:
         if (gBenchLog) fclose(gBenchLog);
         exit(EXIT_SUCCESS);
         break;
@@ -688,9 +645,9 @@ static void mouseButton(int button, int state, int x, int y)
     if (button == GLUT_LEFT_BUTTON) {
         gDragging = (state == GLUT_DOWN);
         gLastMouseX = x; gLastMouseY = y;
-    } else if (button == 3) { // wheel up
+    } else if (button == 3) {
         gRadius = glm::max(1.2f, gRadius - 0.2f);
-    } else if (button == 4) { // wheel down
+    } else if (button == 4) {
         gRadius = glm::min(10.0f, gRadius + 0.2f);
     }
 }
@@ -710,7 +667,6 @@ static void reshape(int w, int h)
     glViewport(0, 0, gWindowW, gWindowH);
 }
 
-// ---------------------------------------------------------------- main
 int main(int argc, char** argv)
 {
     for (int i = 1; i < argc; ++i) {
