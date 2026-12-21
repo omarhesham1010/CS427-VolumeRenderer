@@ -1,78 +1,30 @@
-// CS427 - 3D Visualization - Course Project
-// Direct Volume Rendering (DVR) via GPU ray marching
-// Team: Omar Hesham (247469) + Lekaa (246683)
+// CS427 Project - Direct Volume Rendering via GPU ray marching.
+// freeGLUT + GLEW window, GLM for matrices, InitShader() compiles the shaders.
 //
-// Built the same way the course's own labs are: freeGLUT + GLEW window/
-// context, InitShader() to compile vshader.glsl/fshader.glsl, GLM for the
-// model/view/projection matrices (same library the Lab 6 camera solution
-// already uses). The one thing none of the labs covered yet is a 3D texture
-// + a ray-marching fragment shader -- that part is this project's own
-// contribution, built from the course's "Week 1, project list" requirement
-// and the 5 papers surveyed in Phase 1 (see Phase1_Papers_Evaluation/).
-//
-// WHAT THIS BUILD DOES:
-//   - Generates a synthetic volumetric "phantom" dataset in code (concentric
-//     density shells + value noise -- see buildSyntheticVolume() below).
-//     We tried to source a real open CT/MRI volume first; see README.md for
-//     why we fell back to a procedural dataset for this checkpoint instead.
-//   - Uploads it as one GL_R8 3D texture.
-//   - Draws a single proxy cube and ray-marches through the texture in the
-//     fragment shader (fshader.glsl) with a 5-stop transfer function.
-//   - An orbit camera (mouse drag + keyboard) lets you view it from any
-//     angle -- this is the Week 5-9 lecture material (perspective
-//     projection, homogeneous coordinates, camera parameters) in action.
-//   - Runs a short automatic FPS-vs-step-count benchmark on startup (the
-//     Idea_Decision.md Phase 3 "performance experiments" plan, started
-//     early since the numbers are cheap to collect) and logs it to
-//     fps_benchmark_results.csv next to the .exe.
-//
-// Controls (after the ~6s auto-benchmark finishes):
-//   Left mouse drag   - orbit the camera
-//   Mouse wheel / +/- - zoom in/out
-//   1 / 2 / 3 / 4     - set ray-march quality (32/64/128/256 steps)
-//   [ / ]             - live transfer-function shift (reveal denser/sparser structure)
-//   M                 - toggle render mode: DVR composite <-> iso-surface
-//   ; / '             - lower/raise the iso-surface threshold (iso mode only)
-//   C                 - toggle the clipping plane on/off
-//   < / >             - slide the clipping plane along its normal
-//   K                 - cycle the empty-space-skip technique: none -> sphere -> min-max grid
-//   B                 - toggle the instanced min-max-brick-grid wireframe overlay (see
-//                        buildMinMaxGridGPU()/minmax.comp and brickvshader.glsl)
+// Controls (after the startup benchmark finishes):
+//   Left mouse drag   - orbit camera
+//   Mouse wheel / +/- - zoom
+//   1/2/3/4           - ray-march quality (32/64/128/256 steps)
+//   [ / ]             - shift transfer function
+//   M                 - toggle DVR / iso-surface mode
+//   ; / '             - lower/raise iso-surface threshold
+//   C                 - toggle clipping plane
+//   < / >             - move clipping plane
+//   K                 - cycle empty-space-skip mode (none/sphere/min-max grid)
+//   B                 - toggle brick-grid overlay
 //   ESC               - quit
 //
-// Non-interactive verification flags (see README.md "Verification"):
-//   --snapshot                   render one frame, dump it, exit
-//   --snapshot-out=FILE.ppm      output filename (default render_snapshot.ppm)
-//   --snapshot-steps=N           force uSteps to N (bypasses the 1-4 presets, for PSNR tests)
-//   --snapshot-tf=F              force the TF shift to F (bypasses [ /], for TF-control proof)
-//   --snapshot-mode=iso|dvr      force the render mode (bypasses M, for iso-surface proof)
-//   --snapshot-clip              force the clipping plane on (bypasses C, for clip-plane proof)
-//   --snapshot-bricks            force the instanced brick-grid overlay on (bypasses B, for
-//                                 compute-shader/SSBO/instanced-rendering proof)
-//   --skip-mode=none|sphere|grid force the empty-space-skip technique (bypasses K; also sets the
-//                                 technique used by the startup FPS benchmark, for the Phase 3
-//                                 "none vs sphere vs min-max grid" comparison)
-//   --synthetic                  use the synthetic phantom even if the real dataset is present
-//   --dataset=PATH                override the real dataset's file path (default dataset/head256x256x109)
+// Verification flags:
+//   --snapshot, --snapshot-out=, --snapshot-steps=, --snapshot-tf=,
+//   --snapshot-mode=, --snapshot-clip, --snapshot-bricks,
+//   --skip-mode=, --synthetic, --dataset=
 
 #include <GL/glew.h>
 #include <GL/freeglut.h>
-#include <Windows.h> // wglGetProcAddress, see loadGL43Functions() below
+#include <Windows.h>
 #include <cstdio>
 
-// The course-provided GLEW copy (include/GL/glew.h, from the labs' own
-// Libraries & Includes.zip -- confirmed the SAME old version is still
-// bundled in the newer Lab 8&9/Lab 10 zips too, so there is no newer
-// course-provided copy to switch to) predates OpenGL 4.3 and has ZERO
-// compute-shader/SSBO support (checked: grep for GL_COMPUTE_SHADER,
-// glDispatchCompute, GL_SHADER_STORAGE_BUFFER in glew.h all return nothing).
-// Rather than replace the course's own unmodified library copy (see
-// README.md's file map: "unmodified copies ... reused rather than
-// re-downloaded"), the handful of GL 4.3 entry points/enums this project's
-// compute-shader + SSBO work actually needs are declared and loaded here
-// manually with wglGetProcAddress -- literally the same mechanism GLEW uses
-// internally, just written out explicitly for the few symbols this older
-// GLEW is missing.
+// Course's GLEW predates GL 4.3; load the missing entry points manually.
 #ifndef GL_COMPUTE_SHADER
 #define GL_COMPUTE_SHADER 0x91B9
 #endif
@@ -91,18 +43,13 @@ typedef void (APIENTRY* PFNGLMEMORYBARRIERPROC_)(GLbitfield);
 
 static PFNGLDISPATCHCOMPUTEPROC_ pglDispatchCompute = nullptr;
 static PFNGLMEMORYBARRIERPROC_ pglMemoryBarrier = nullptr;
-// glBindBufferBase (GL 3.0, from transform-feedback/UBO support) and
-// glGenBuffers/glBindBuffer/glBufferData (generic GL 1.5+, any GLenum
-// target) are ALL already in this GLEW -- only these two GL-4.3-specific
-// entry points are actually missing and need manual loading.
 
 static void loadGL43Functions()
 {
     pglDispatchCompute = (PFNGLDISPATCHCOMPUTEPROC_)wglGetProcAddress("glDispatchCompute");
     pglMemoryBarrier = (PFNGLMEMORYBARRIERPROC_)wglGetProcAddress("glMemoryBarrier");
     if (!pglDispatchCompute || !pglMemoryBarrier) {
-        fprintf(stderr, "[VolumeRenderer] this GPU/driver does not expose GL 4.3 "
-                "compute-shader/SSBO entry points -- cannot continue\n");
+        fprintf(stderr, "[VolumeRenderer] GPU/driver has no GL 4.3 compute support\n");
         exit(EXIT_FAILURE);
     }
 }
@@ -142,18 +89,11 @@ static GLuint gProgram = 0;
 static GLuint gVao = 0, gVbo = 0;
 static GLuint gVolumeTex = 0;
 
-// Phase 3 (Week 13) GPU rewrite: the min-max brick grid used to be a CPU
-// array uploaded as a GL_RG8 3D texture (see git history / README.md). It is
-// now computed BY a compute shader (minmax.comp) directly INTO a shader
-// storage buffer that fshader.glsl reads with a plain indexed lookup -- the
-// course's explicit "compute shaders + SSBOs" requirement, applied to a
-// feature the project already needed rather than bolted on separately.
+// Min-max brick grid, built by minmax.comp into an SSBO; read by fshader.glsl.
 static GLuint gMinMaxComputeProgram = 0;
 static GLuint gSkipSSBO = 0;
 
-// Phase 3 (Week 13) instanced-rendering demo (key 'B'): draws one wireframe
-// box per min-max grid brick in a single glDrawArraysInstanced call, reading
-// the SAME gSkipSSBO the ray marcher uses -- see brickvshader.glsl.
+// Instanced brick-grid overlay (key 'B'), reads the same gSkipSSBO.
 static GLuint gBrickProgram = 0;
 static GLuint gBrickVao = 0, gBrickVbo = 0;
 static GLint gBrickLocModel = -1, gBrickLocView = -1, gBrickLocProjection = -1, gBrickLocGridDims = -1;
@@ -166,51 +106,30 @@ static GLint gLocRenderMode = -1, gLocIsoValue = -1;
 static GLint gLocClipEnabled = -1, gLocClipNormal = -1, gLocClipOffset = -1;
 static GLint gLocSkipMode = -1, gLocSkipGridN = -1, gLocSkipGridDims = -1;
 
-// Phase 3 acceleration-structure comparison (key 'K' cycles through modes):
-// this is the actual "technique vs technique" comparison the Phase 1 papers
-// were chosen for -- see Idea_Decision.md ("none vs min-max grid vs distance
-// map"). 0 = no empty-space skip at all (just the cube bound). 1 = the
-// original analytic-sphere bound (dataset-specific: only correct while the
-// loaded volume is radially zero outside r>1, as the synthetic phantom is).
-// 2 = a real, DATASET-AGNOSTIC min-max brick grid (see buildMinMaxGrid()):
-// built on the CPU from whatever voxel buffer is actually loaded, so it
-// keeps working once a real scanned dataset replaces the synthetic phantom.
-static int gSkipMode = 1; // default matches the project's previous always-on sphere skip
-static bool gSkipModeExplicit = false; // true once --skip-mode= is used on the command line, so
-                                        // the real-dataset auto-default below doesn't clobber it
-// (per-axis brick-grid dimensions, gSkipGridNX/NY/NZ, are computed once the
-// volume is loaded -- see initVolumeTexture() -- since they now depend on
-// the loaded dataset's actual, possibly non-cubic, per-axis voxel counts.)
+// Skip mode (key 'K'): 0 = none, 1 = sphere bound, 2 = min-max grid.
+static int gSkipMode = 1;
+static bool gSkipModeExplicit = false; // set once --skip-mode= is used
 
-// live transfer-function control (keys '[' / ']'): a real, keyboard-driven
-// TF-editor MVP per the course's no-GUI-toolkit constraint -- see fshader.glsl.
 static float gTFShift = 0.0f;
 
-// Phase 2 (Weeks 8-9): render mode (key 'M' toggles DVR/iso-surface) and the
-// iso-surface threshold (keys ';' / '\'' to lower/raise it).
 static int gRenderMode = 0; // 0 = DVR composite, 1 = iso-surface
 static float gIsoValue = 0.5f;
 
-// Phase 2 (Weeks 8-9): one clipping plane (key 'C' toggles it on/off, '<'/'>'
-// slides it along its own normal). Fixed normal pointing back at the camera's
-// starting azimuth is overkill for a demo -- a simple +X plane already proves
-// clipping works and is trivial to see rotate as the user orbits around it.
 static bool  gClipEnabled = false;
-static float gClipOffset = 0.0f; // signed distance along +X, in [-1,1] object space
+static float gClipOffset = 0.0f;
 static const glm::vec3 kClipNormal(1.0f, 0.0f, 0.0f);
 
-// orbit camera, spherical coordinates around the origin (where the volume cube sits)
+// orbit camera, spherical coordinates around the origin
 static float gAzimuthDeg = 35.0f;
 static float gElevationDeg = 20.0f;
 static float gRadius = 3.0f;
 static bool  gDragging = false;
 static int   gLastMouseX = 0, gLastMouseY = 0;
 
-// ray-march quality: index into gStepOptions, changeable live with keys 1-4
 static const int gStepOptions[4] = { 32, 64, 128, 256 };
 static int gStepIndex = 1; // default 64 steps
 
-// --- startup benchmark state (Idea_Decision.md Phase-3 "FPS vs step size") ---
+// --- startup FPS benchmark ---
 static bool  gBenchmarking = true;
 static int   gBenchIndex = 0;
 static int   gBenchFrameCount = 0;
@@ -218,42 +137,24 @@ static int   gBenchPhaseStartMs = 0;
 static const int kBenchPhaseDurationMs = 1500;
 static FILE* gBenchLog = nullptr;
 
-static int gVolumeN = 64; // NxNxN synthetic volume resolution (synthetic-phantom mode only)
+static int gVolumeN = 64; // synthetic volume resolution
 
-// Phase 3 real-dataset swap-in: the actually-loaded volume's per-axis voxel
-// counts. Equal to (gVolumeN,gVolumeN,gVolumeN) in synthetic mode; set to the
-// real dataset's true (possibly non-cubic) dimensions once loaded. Needed
-// because glTexImage3D and the gradient voxel-step must use the REAL per-axis
-// size, not assume a cube.
 static int gVolumeNX = 64, gVolumeNY = 64, gVolumeNZ = 64;
 
-// --dataset=PATH / --synthetic (default: load the real dataset if present,
-// documented fallback to the synthetic phantom otherwise -- see README.md
-// "Real dataset swap-in"). Default path is the MNI ICBM152 T1 MRI template
-// (256x256x109, 8-bit raw, no header) sourced from three.js's own bundled
-// teaching volume (itself re-licensed from McGill/MNI, see dataset/Readme.txt).
 static bool gUseRealDataset = true;
 static std::string gRealDatasetPath = "dataset/head256x256x109";
 static const int kRealDatasetDims[3] = { 256, 256, 109 };
 
-// Anisotropic display scale (see displayModelMatrix()): the real dataset's
-// voxels are isotropic (MNI template is resampled to 1mm^3), but it has fewer
-// slices (109) than in-plane resolution (256x256), so its PHYSICAL extent is
-// not a cube -- the short axis must be drawn shorter, or the head looks
-// stretched/squashed. Computed once after the volume is loaded.
+// Scale applied so a non-cubic dataset isn't stretched into a cube.
 static glm::vec3 gVolumeAspectScale(1.0f, 1.0f, 1.0f);
 
-// --- one-shot screenshot mode: run with --snapshot to render a single frame,
-// dump it to render_snapshot.ppm next to the .exe, and exit immediately.
-// This is how we visually verify the render from a non-interactive shell
-// (no live window is ever shown to a human) -- see README.md "Verification".
 static bool gSnapshotMode = false;
 static std::string gSnapshotOutName = "render_snapshot.ppm";
-static int gSnapshotStepsOverride = -1;   // --snapshot-steps=N : drive uSteps directly, for PSNR tests
-static float gSnapshotTFOverride = -999.f; // --snapshot-tf=F   : drive gTFShift directly
-static int gSnapshotModeOverride = -1;     // --snapshot-mode=iso|dvr : drive gRenderMode directly
-static bool gSnapshotClipOverride = false; // --snapshot-clip        : force the clip plane on
-static bool gSnapshotBricksOverride = false; // --snapshot-bricks   : force the instanced brick overlay on
+static int gSnapshotStepsOverride = -1;
+static float gSnapshotTFOverride = -999.f;
+static int gSnapshotModeOverride = -1;
+static bool gSnapshotClipOverride = false;
+static bool gSnapshotBricksOverride = false;
 
 static void dumpSnapshotPPM()
 {
@@ -266,7 +167,7 @@ static void dumpSnapshotPPM()
     fopen_s(&f, gSnapshotOutName.c_str(), "wb");
     if (!f) { fprintf(stderr, "[snapshot] could not open %s for writing\n", gSnapshotOutName.c_str()); return; }
     fprintf(f, "P6\n%d %d\n255\n", gWindowW, gWindowH);
-    // glReadPixels gives row 0 = bottom of the image; PPM expects row 0 = top.
+    // PPM wants row 0 at the top; glReadPixels gives row 0 at the bottom.
     for (int row = gWindowH - 1; row >= 0; --row) {
         fwrite(pixels.data() + static_cast<size_t>(row) * gWindowW * 3, 1, gWindowW * 3, f);
     }
@@ -275,22 +176,20 @@ static void dumpSnapshotPPM()
 }
 
 // ---------------------------------------------------------------- synthetic volume
-// Deterministic hash -> value noise, so the phantom looks organic without
-// pulling in an external noise library. Pure textbook value noise: hash the
-// 8 lattice corners of the cell containing p, trilinearly interpolate.
+// Simple hash-based value noise (textbook: hash 8 lattice corners, trilerp).
 static float hash3(int x, int y, int z)
 {
     unsigned int h = (unsigned int)(x * 374761393 + y * 668265263 + z * 2147483647);
     h = (h ^ (h >> 13)) * 1274126177u;
     h = h ^ (h >> 16);
-    return (float)(h & 0xFFFFFF) / (float)0xFFFFFF; // [0,1)
+    return (float)(h & 0xFFFFFF) / (float)0xFFFFFF;
 }
 
 static float valueNoise3D(glm::vec3 p)
 {
     glm::ivec3 i0 = glm::ivec3(glm::floor(p));
     glm::vec3 f = glm::fract(p);
-    glm::vec3 u = f * f * (glm::vec3(3.0f) - 2.0f * f); // smoothstep blend
+    glm::vec3 u = f * f * (glm::vec3(3.0f) - 2.0f * f);
 
     float c000 = hash3(i0.x, i0.y, i0.z);
     float c100 = hash3(i0.x + 1, i0.y, i0.z);
@@ -310,10 +209,6 @@ static float valueNoise3D(glm::vec3 p)
     return glm::mix(y0, y1, u.z);
 }
 
-// Reads a whole file into a NULL-terminated heap buffer, same contract as
-// InitShader.cpp's private readShaderSource() -- duplicated rather than
-// shared because that one is file-local (static) inside a course-provided
-// file we deliberately leave unmodified (see README.md's file map).
 static char* readWholeFile(const char* path)
 {
     FILE* fp = nullptr;
@@ -329,10 +224,7 @@ static char* readWholeFile(const char* path)
     return buf;
 }
 
-// Compiles a single standalone compute-shader program. Angel::InitShader
-// (InitShader.cpp) only handles vertex+fragment pairs, so compute shaders
-// need their own small loader -- same compile/link error-checking style,
-// just for one GL_COMPUTE_SHADER stage instead of two.
+// Compiles and links a standalone compute-shader program.
 static GLuint compileComputeProgram(const char* path)
 {
     char* source = readWholeFile(path);
@@ -375,17 +267,7 @@ static GLuint compileComputeProgram(const char* path)
     return program;
 }
 
-// Builds the (gridNX x gridNY x gridNZ) min-max brick grid ON THE GPU: one
-// compute-shader invocation per brick (minmax.comp), each scanning its own
-// small voxel block of `uVolume` and writing a packed (min,max) uint straight
-// into `gSkipSSBO` -- replaces the old CPU triple-nested-loop version (see
-// git history) with the course's required compute-shader + SSBO pipeline,
-// applied to an acceleration structure the project already needed rather
-// than bolted on as a separate demo. Deliberately generic over the volume's
-// actual (possibly non-cubic, possibly not evenly divisible by `brick`)
-// NX x NY x NZ, same as the CPU version it replaces: the grid dimensions are
-// ceil(N/brick) per axis, and the compute shader itself clamps each brick's
-// scan range to whatever voxels actually remain on the last, partial brick.
+// Builds the min-max brick grid on the GPU into gSkipSSBO.
 static void buildMinMaxGridGPU(int nx, int ny, int nz, int brick,
     int& outGridNX, int& outGridNY, int& outGridNZ)
 {
@@ -397,11 +279,6 @@ static void buildMinMaxGridGPU(int nx, int ny, int nz, int brick,
     glGenBuffers(1, &gSkipSSBO);
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, gSkipSSBO);
     glBufferData(GL_SHADER_STORAGE_BUFFER, totalBricks * sizeof(uint32_t), nullptr, GL_DYNAMIC_COPY);
-    // Binding point 0: the SAME binding both minmax.comp (write) and
-    // fshader.glsl / brickvshader.glsl (read) declare in their
-    // `layout(std430, binding = 0) buffer` blocks. SSBO bindings are global
-    // GL state, not tied to one program, so this one glBindBufferBase call
-    // is enough for every later program that uses binding 0.
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, gSkipSSBO);
 
     glUseProgram(gMinMaxComputeProgram);
@@ -412,35 +289,24 @@ static void buildMinMaxGridGPU(int nx, int ny, int nz, int brick,
     glUniform3i(glGetUniformLocation(gMinMaxComputeProgram, "uGridDims"), outGridNX, outGridNY, outGridNZ);
     glUniform1i(glGetUniformLocation(gMinMaxComputeProgram, "uBrickVoxels"), brick);
 
-    // One work group per 4x4x4 block of bricks (local_size in minmax.comp is
-    // 4x4x4); round up so a non-multiple-of-4 grid (e.g. 28 bricks along Z)
-    // still gets full coverage -- the shader itself discards invocations past
-    // uGridDims via its own bounds check.
     GLuint groupsX = (outGridNX + 3) / 4, groupsY = (outGridNY + 3) / 4, groupsZ = (outGridNZ + 3) / 4;
     glDispatchCompute(groupsX, groupsY, groupsZ);
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
 
     glUseProgram(gProgram);
-    printf("[VolumeRenderer] min-max skip grid built on GPU (compute shader + SSBO): "
-           "%dx%dx%d bricks, %zu bytes\n", outGridNX, outGridNY, outGridNZ, totalBricks * sizeof(uint32_t));
+    printf("[VolumeRenderer] min-max skip grid built on GPU: %dx%dx%d bricks, %zu bytes\n",
+           outGridNX, outGridNY, outGridNZ, totalBricks * sizeof(uint32_t));
 }
 
 // ---------------------------------------------------------------- real dataset
-// Loads a raw, headerless, 8-bit-per-voxel volume (exactly the MNI
-// head256x256x109 layout: X fastest-varying, then Y, then Z -- the standard
-// convention glTexImage3D itself expects, confirmed against this exact file
-// by inspecting its per-slice content: see README.md "Real dataset swap-in"
-// for the brightness-profile check that verified the axis order rather than
-// assuming it). Returns an empty vector on any failure (missing file, wrong
-// size) so the caller can fall back to the synthetic phantom instead of
-// crashing or silently rendering garbage.
+// Loads a raw headerless 8-bit volume; empty vector on failure.
 static std::vector<unsigned char> loadRealVolume(const std::string& path, int nx, int ny, int nz)
 {
     size_t expectedBytes = static_cast<size_t>(nx) * ny * nz;
     FILE* f = nullptr;
     fopen_s(&f, path.c_str(), "rb");
     if (!f) {
-        printf("[VolumeRenderer] real dataset not found at '%s' -- falling back to synthetic phantom\n",
+        printf("[VolumeRenderer] real dataset not found at '%s' -- using synthetic phantom\n",
                path.c_str());
         return {};
     }
@@ -449,23 +315,15 @@ static std::vector<unsigned char> loadRealVolume(const std::string& path, int nx
     fclose(f);
     if (got != expectedBytes) {
         printf("[VolumeRenderer] real dataset '%s' is %zu bytes, expected %zu (%dx%dx%d) "
-               "-- falling back to synthetic phantom\n", path.c_str(), got, expectedBytes, nx, ny, nz);
+               "-- using synthetic phantom\n", path.c_str(), got, expectedBytes, nx, ny, nz);
         return {};
     }
 
-    // The MNI template's raw intensities only use the low end of the 8-bit
-    // range (measured max = 159, not 255 -- see README.md), which would make
-    // the existing transfer function's upper stops (tuned for a 0-255
-    // phantom) never trigger. Linearly rescale the ACTUAL [min,max] found in
-    // this file to the full [0,255] range -- a standard, honestly-disclosed
-    // normalization step (not fabricating any structure: every voxel's
-    // relative ordering and the shape of the intensity distribution are
-    // preserved exactly, only the scale changes), so the unmodified 5-stop
-    // transfer function sees the same kind of normalized-density range it
-    // was designed for.
+    // The raw file only uses the low end of the 8-bit range; rescale to
+    // [0,255] so the transfer function (tuned for a 0-255 phantom) applies.
     unsigned char lo = 255, hi = 0;
     for (unsigned char v : raw) { lo = std::min(lo, v); hi = std::max(hi, v); }
-    printf("[VolumeRenderer] real dataset '%s' loaded: %dx%dx%d voxels, raw intensity range [%d,%d] "
+    printf("[VolumeRenderer] real dataset '%s' loaded: %dx%dx%d voxels, raw range [%d,%d] "
            "-- rescaling to [0,255]\n", path.c_str(), nx, ny, nz, (int)lo, (int)hi);
     if (hi > lo) {
         float scale = 255.0f / (float)(hi - lo);
@@ -474,10 +332,7 @@ static std::vector<unsigned char> loadRealVolume(const std::string& path, int nx
     return raw;
 }
 
-// Builds an N^3 density field: three concentric shells ("skin", "skull",
-// "brain core" -- a stand-in for real CT bands, NOT real anatomy) plus a
-// touch of value noise so it isn't perfectly smooth/synthetic-looking.
-// See README.md for why this is a documented fallback for a real dataset.
+// Builds an N^3 density field: three concentric shells plus light noise.
 static std::vector<unsigned char> buildSyntheticVolume(int n)
 {
     std::vector<unsigned char> voxels(static_cast<size_t>(n) * n * n);
@@ -514,8 +369,7 @@ static std::vector<unsigned char> buildSyntheticVolume(int n)
 }
 
 // ---------------------------------------------------------------- geometry
-// A unit cube [-1,1]^3, positions only (36 verts, no shared index buffer --
-// matches the simple non-indexed style Lab 2/3's cube solutions use).
+// Unit cube [-1,1]^3, positions only, 36 verts (non-indexed).
 static const float kCubeVerts[] = {
     // -X
     -1,-1,-1,  -1,-1, 1,  -1, 1, 1,   -1,-1,-1,  -1, 1, 1,  -1, 1,-1,
@@ -531,10 +385,7 @@ static const float kCubeVerts[] = {
      -1,-1, 1,   1,-1, 1,   1, 1, 1,   -1,-1, 1,   1, 1, 1,  -1, 1, 1,
 };
 
-// A unit wireframe cube [-0.5,0.5]^3, 12 edges as a GL_LINES list (24 verts,
-// no index buffer -- same non-indexed style as kCubeVerts above). Shared by
-// every brick instance in the instanced-rendering overlay (key 'B');
-// brickvshader.glsl scales+translates this per gl_InstanceID.
+// Unit wireframe cube [-0.5,0.5]^3, 12 edges as GL_LINES (non-indexed).
 static const float kBrickWireVerts[] = {
     // bottom face (z = -0.5)
     -.5f,-.5f,-.5f,  .5f,-.5f,-.5f,   .5f,-.5f,-.5f,  .5f, .5f,-.5f,
@@ -542,7 +393,7 @@ static const float kBrickWireVerts[] = {
     // top face (z = +0.5)
     -.5f,-.5f, .5f,  .5f,-.5f, .5f,   .5f,-.5f, .5f,  .5f, .5f, .5f,
      .5f, .5f, .5f, -.5f, .5f, .5f,  -.5f, .5f, .5f, -.5f,-.5f, .5f,
-    // vertical edges connecting the two faces
+    // vertical edges
     -.5f,-.5f,-.5f, -.5f,-.5f, .5f,   .5f,-.5f,-.5f,  .5f,-.5f, .5f,
      .5f, .5f,-.5f,  .5f, .5f, .5f,  -.5f, .5f,-.5f, -.5f, .5f, .5f,
 };
@@ -568,31 +419,14 @@ static void initVolumeTexture()
         gVolumeNX = gVolumeNY = gVolumeNZ = gVolumeN;
         printf("[VolumeRenderer] synthetic volume uploaded: %dx%dx%d voxels (%.1f KB)\n",
                gVolumeNX, gVolumeNY, gVolumeNZ, voxels.size() / 1024.0f);
-        // Sphere-bound empty-space skip (uSkipMode==1) is only geometrically
-        // valid for THIS shape (radially zero outside r>1); default to it
-        // for parity with earlier passes' measurements.
     } else {
-        printf("[VolumeRenderer] real dataset uploaded: %dx%dx%d voxels (%.1f KB) -- "
-               "MNI ICBM152 T1 MRI template, see dataset/Readme.txt for license\n",
+        printf("[VolumeRenderer] real dataset uploaded: %dx%dx%d voxels (%.1f KB)\n",
                gVolumeNX, gVolumeNY, gVolumeNZ, voxels.size() / 1024.0f);
-        // The analytic-sphere bound is WRONG for this dataset (the head's
-        // actual empty region is not a sphere -- using it would clip away
-        // real anatomy near the box corners/edges); still selectable via
-        // key 'K' / --skip-mode=sphere specifically to DEMONSTRATE that
-        // failure for the report. The min-max grid is dataset-agnostic and
-        // correct, but was found (see README.md "Real dataset swap-in") to
-        // leave a faint brick-grid banding artifact on this dataset's skin
-        // shell even after tightening its skip threshold -- so "none" (the
-        // clean, artifact-free brute-force march) is the honest default for
-        // the real dataset; grid stays fully available for the Phase 3
-        // none-vs-sphere-vs-grid comparison.
+        // The sphere skip only matches the synthetic phantom's shape; "none"
+        // is the honest default here, grid/sphere stay available via key K.
         if (!gSkipModeExplicit) gSkipMode = 0;
     }
 
-    // Physical-aspect correction (see gVolumeAspectScale's declaration):
-    // scale each axis by its voxel count relative to the LARGEST axis, so a
-    // non-cubic real dataset (256x256x109) is not stretched into a cube on
-    // screen. A no-op (1,1,1) for the synthetic phantom, which is already cubic.
     int maxN = std::max(gVolumeNX, std::max(gVolumeNY, gVolumeNZ));
     gVolumeAspectScale = glm::vec3((float)gVolumeNX / maxN, (float)gVolumeNY / maxN, (float)gVolumeNZ / maxN);
 
@@ -610,14 +444,6 @@ static void initVolumeTexture()
     glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, gVolumeNX, gVolumeNY, gVolumeNZ, 0,
                  GL_RED, GL_UNSIGNED_BYTE, voxels.data());
 
-    // Min-max brick grid for the skip-mode comparison (key 'K'): built on the
-    // GPU from THIS SAME volume texture (buildMinMaxGridGPU() -> minmax.comp,
-    // a compute shader writing into gSkipSSBO), so it automatically covers
-    // whatever dataset is actually loaded (synthetic phantom or the real
-    // scan) instead of assuming a spherical phantom like the analytic-sphere
-    // bound does. Fixed 4-voxel brick size on every axis (not a fixed brick
-    // COUNT), so it degrades gracefully on a non-cubic, non-power-of-2
-    // dataset (109/4 -> 28 bricks, last one partial).
     const int kBrickVoxels = 4;
     buildMinMaxGridGPU(gVolumeNX, gVolumeNY, gVolumeNZ, kBrickVoxels,
         gSkipGridNX, gSkipGridNY, gSkipGridNZ);
@@ -657,13 +483,8 @@ static void init()
     gLocSkipGridDims = glGetUniformLocation(gProgram, "uSkipGridDims");
 
     gMinMaxComputeProgram = compileComputeProgram("minmax.comp");
-    initVolumeTexture(); // dispatches gMinMaxComputeProgram once the volume texture exists
+    initVolumeTexture();
 
-    // Phase 3 (Week 13) instanced brick overlay (key 'B') -- a second,
-    // independent vertex+fragment program (Angel::InitShader handles any
-    // vertex/fragment pair, not just the main one), its own tiny unit
-    // wireframe-cube VAO/VBO, drawn with ONE glDrawArraysInstanced call
-    // (gSkipGridNX*NY*NZ instances) in display(). See brickvshader.glsl.
     gBrickProgram = Angel::InitShader("brickvshader.glsl", "brickfshader.glsl");
     glUseProgram(gBrickProgram);
     gBrickLocModel = glGetUniformLocation(gBrickProgram, "model");
@@ -680,23 +501,14 @@ static void init()
     glEnableVertexAttribArray(brickLocPos);
     glVertexAttribPointer(brickLocPos, 3, GL_FLOAT, GL_FALSE, 0, (void*)0);
 
-    glBindVertexArray(gVao); // restore the main cube's VAO as current
-    glUseProgram(gProgram);  // restore the main program as current
+    glBindVertexArray(gVao);
+    glUseProgram(gProgram);
 
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); // let low-density regions
-                                                        // show the clear color
-                                                        // behind them instead of
-                                                        // rendering as near-black
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_CULL_FACE);
-    glCullFace(GL_FRONT); // rasterize only the cube's BACK faces: unlike the
-                          // front faces, these never disappear even if the
-                          // camera ends up INSIDE the volume box (gRadius can
-                          // go below the cube's half-diagonal). The fragment
-                          // shader re-derives the true ray ENTRY point from
-                          // uCameraPos analytically -- see rayBoxIntersect()
-                          // in fshader.glsl -- rather than assuming this
-                          // rasterized (exit-side) position is the entry.
+    glCullFace(GL_FRONT); // draw back faces only, so the proxy cube still
+                          // renders when the camera is inside the volume
     glClearColor(0.07f, 0.09f, 0.14f, 1.0f);
 
     fopen_s(&gBenchLog, "fps_benchmark_results.csv", "a");
@@ -706,7 +518,7 @@ static void init()
     }
     if (gSnapshotMode) {
         gBenchmarking = false;
-        gStepIndex = 2; // 128 steps: good quality for a one-off verification render
+        gStepIndex = 2;
         gAzimuthDeg = 35.0f; gElevationDeg = 20.0f; gRadius = 3.0f;
         if (gSnapshotTFOverride > -998.f) gTFShift = gSnapshotTFOverride;
         if (gSnapshotModeOverride >= 0) gRenderMode = gSnapshotModeOverride;
@@ -740,25 +552,13 @@ static glm::vec3 cameraPosition()
 static void display()
 {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glUseProgram(gProgram); // two programs now exist (gProgram, gBrickProgram);
-                            // always start the frame on the main one
+    glUseProgram(gProgram);
 
     glm::vec3 eye = cameraPosition();
-    // Non-uniform display scale for a non-cubic dataset (see
-    // gVolumeAspectScale's declaration): the vertex shader passes vObjectPos
-    // through UNSCALED (vObjectPos = vPosition, before `model` is applied),
-    // so this scale only warps the proxy cube's SCREEN-SPACE shape into the
-    // correct physical proportions -- the ray-marching math in the fragment
-    // shader still operates in the clean, unscaled [-1,1]^3 cube space.
-    // Consequently the camera, which orbits in WORLD space, must be
-    // transformed into that SAME unscaled object space before being passed
-    // to the shader as uCameraPos, or the ray math and the displayed
-    // geometry would disagree about where the camera actually is. Since
-    // `model` here is a pure diagonal scale, that transform is just a
-    // componentwise divide (object = world / scale), not a full matrix
-    // inverse.
     glm::mat4 model = glm::scale(glm::mat4(1.0f), gVolumeAspectScale);
-    glm::vec3 eyeObject = eye / gVolumeAspectScale;
+    glm::vec3 eyeObject = eye / gVolumeAspectScale; // camera into the same
+                                                     // unscaled cube space
+                                                     // the shader marches in
     glm::mat4 view = glm::lookAt(eye, glm::vec3(0.0f), glm::vec3(0, 1, 0));
     glm::mat4 projection = glm::perspective(glm::radians(45.0f),
         (float)gWindowW / (float)gWindowH, 0.1f, 100.0f);
@@ -770,11 +570,6 @@ static void display()
     int steps = (gSnapshotMode && gSnapshotStepsOverride > 0) ? gSnapshotStepsOverride : gStepOptions[gStepIndex];
     glUniform1i(gLocSteps, steps);
     glUniform1f(gLocTFShift, gTFShift);
-    // Per-axis texture-space gradient offset (see densityGradient() in
-    // fshader.glsl): kept as the SAME "2.0 / voxel count" formula the
-    // original cubic-volume code used (an intentional 2-texel-radius
-    // central difference for a smoother gradient, not a bug -- see
-    // README.md), just evaluated per axis now that the three axes can differ.
     glUniform3f(gLocVoxelStep, 2.0f / (float)gVolumeNX, 2.0f / (float)gVolumeNY, 2.0f / (float)gVolumeNZ);
     glUniform1i(gLocRenderMode, gRenderMode);
     glUniform1f(gLocIsoValue, gIsoValue);
@@ -782,16 +577,8 @@ static void display()
     glUniform3fv(gLocClipNormal, 1, glm::value_ptr(kClipNormal));
     glUniform1f(gLocClipOffset, gClipOffset);
     glUniform1i(gLocSkipMode, gSkipMode);
-    // The brick-jump step in the DVR loop (see fshader.glsl) needs a single
-    // scalar brick size along the ray; using the LARGEST per-axis grid count
-    // (i.e. the SMALLEST brick) is the conservative choice -- it never
-    // overshoots a thin feature on whichever axis has the finest brick grid.
     int skipGridMax = std::max(gSkipGridNX, std::max(gSkipGridNY, gSkipGridNZ));
     glUniform1i(gLocSkipGridN, skipGridMax);
-    // Per-axis grid dims, for the SSBO-indexed lookup in brickEmpty()
-    // (fshader.glsl) -- gSkipSSBO has no sampler/normalized-coordinate
-    // support, so the actual per-axis brick counts have to be passed through
-    // explicitly now (a plain texture() lookup used to do this implicitly).
     glUniform3i(gLocSkipGridDims, gSkipGridNX, gSkipGridNY, gSkipGridNZ);
 
     glActiveTexture(GL_TEXTURE0);
@@ -810,11 +597,11 @@ static void display()
         glBindVertexArray(gBrickVao);
         GLsizei totalBricks = gSkipGridNX * gSkipGridNY * gSkipGridNZ;
         glDrawArraysInstanced(GL_LINES, 0, 24, totalBricks);
-        glUseProgram(gProgram); // restore for next frame (also re-set at the top of display())
+        glUseProgram(gProgram);
     }
 
     if (gSnapshotMode) {
-        glFinish(); // make sure rendering is complete before reading the backbuffer
+        glFinish();
         dumpSnapshotPPM();
         exit(EXIT_SUCCESS);
     }
@@ -839,7 +626,7 @@ static void idle()
             gBenchIndex++;
             if (gBenchIndex >= 4) {
                 gBenchmarking = false;
-                gStepIndex = 1; // settle back on the default 64-step quality
+                gStepIndex = 1;
                 printf("[VolumeRenderer] benchmark done -> fps_benchmark_results.csv\n");
                 printf("[VolumeRenderer] controls: drag mouse = orbit, wheel/+/- = zoom, "
                        "1-4 = quality, [/] = TF shift, M = DVR/iso mode, ;/' = iso threshold, "
@@ -901,7 +688,7 @@ static void mouseButton(int button, int state, int x, int y)
     if (button == GLUT_LEFT_BUTTON) {
         gDragging = (state == GLUT_DOWN);
         gLastMouseX = x; gLastMouseY = y;
-    } else if (button == 3) { // wheel up (freeglut convention)
+    } else if (button == 3) { // wheel up
         gRadius = glm::max(1.2f, gRadius - 0.2f);
     } else if (button == 4) { // wheel down
         gRadius = glm::min(10.0f, gRadius + 0.2f);
@@ -950,17 +737,17 @@ int main(int argc, char** argv)
     glutInit(&argc, argv);
     glutInitDisplayMode(GLUT_RGBA | GLUT_DOUBLE | GLUT_DEPTH);
     glutInitWindowSize(gWindowW, gWindowH);
-    glutInitContextVersion(4, 3);           // need 4.x core for sampler3D / #version 420
+    glutInitContextVersion(4, 3);
     glutInitContextProfile(GLUT_CORE_PROFILE);
     glutCreateWindow("CS427 Project - Direct Volume Rendering (ray marching)");
 
-    glewExperimental = GL_TRUE; // needed for core-profile contexts with some GLEW builds
+    glewExperimental = GL_TRUE;
     GLenum err = glewInit();
     if (err != GLEW_OK) {
         fprintf(stderr, "glewInit failed: %s\n", glewGetErrorString(err));
         return 1;
     }
-    loadGL43Functions(); // glDispatchCompute/glMemoryBarrier -- see the shim's own comment above
+    loadGL43Functions();
 
     init();
 
